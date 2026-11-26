@@ -5,8 +5,9 @@
  * Provides accounts, sessions, one-to-one messages and live delivery (Server-Sent Events),
  * and serves the app files that sit next to it.
  *
- * Messages are NOT end-to-end encrypted. The server can read them. Use HTTPS in front of it
- * (hosting platforms do this) so they are protected in transit.
+ * Messages are encrypted on each phone (ECDH P-256 + HKDF + AES-GCM) and the server stores only
+ * ciphertext and public keys. This is an unreviewed prototype. The server still sees usernames,
+ * who talks to whom, and when. Use HTTPS in front of it (hosting platforms do this).
  */
 "use strict";
 var http = require("http");
@@ -25,11 +26,14 @@ var HUES = [12, 38, 160, 190, 220, 265, 300, 340];
 var scrypt = util.promisify(crypto.scrypt);
 
 /* ---------- storage: one JSON file, written atomically ---------- */
-var db = { users: {}, handles: {}, sessions: {}, messages: {} };
-try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) {}
+var db = { users: {}, handles: {}, sessions: {}, messages: {}, files: {} };
+var FILES_DIR = path.join(DATA_DIR, "files");
+var MAX_FILE = 10 * 1024 * 1024; /* 10 MB of ciphertext per file */
+var USER_QUOTA = 100 * 1024 * 1024;
+try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.mkdirSync(FILES_DIR, { recursive: true }); } catch (e) {}
 try {
   var raw = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
-  db.users = raw.users || {}; db.handles = raw.handles || {}; db.sessions = raw.sessions || {}; db.messages = raw.messages || {};
+  db.users = raw.users || {}; db.handles = raw.handles || {}; db.sessions = raw.sessions || {}; db.messages = raw.messages || {}; db.files = raw.files || {};
 } catch (e) { /* first run */ }
 var saveTimer = null, saving = false, dirty = false;
 function save() {
@@ -77,6 +81,22 @@ function readJson(req, res) {
     req.on("error", function () { resolve(null); });
   });
 }
+function readBinary(req, res, max) {
+  return new Promise(function (resolve) {
+    var len = parseInt(req.headers["content-length"] || "0", 10);
+    if (!len || len < 0) { fail(res, 411, "Missing file size."); req.resume(); return resolve(null); }
+    if (len > max) { fail(res, 413, "That file is too large. The limit is 10 MB."); req.resume(); return resolve(null); }
+    var size = 0, chunks = [], done = false;
+    req.on("data", function (c) {
+      if (done) return;
+      size += c.length;
+      if (size > max) { done = true; fail(res, 413, "That file is too large. The limit is 10 MB."); req.destroy(); return resolve(null); }
+      chunks.push(c);
+    });
+    req.on("end", function () { if (!done) { done = true; resolve(Buffer.concat(chunks)); } });
+    req.on("error", function () { if (!done) { done = true; resolve(null); } });
+  });
+}
 function clientIp(req) {
   var f = req.headers["x-forwarded-for"];
   return (f ? String(f).split(",")[0].trim() : req.socket.remoteAddress) || "?";
@@ -117,15 +137,29 @@ function noteFail(key) {
 }
 setInterval(function () { var t = Date.now(); Object.keys(attempts).forEach(function (k) { if (attempts[k].until < t && attempts[k].n === 0) delete attempts[k]; }); }, 300000).unref();
 
+/* ---------- encryption helpers (the server only checks shapes; it never sees plaintext) ---------- */
+var B64 = /^[A-Za-z0-9+/]+={0,2}$/;
+function validPub(p) {
+  if (typeof p !== "string" || p.length !== 88 || !B64.test(p)) return false;
+  var b = Buffer.from(p, "base64"); return b.length === 65 && b[0] === 4;
+}
+function validEnc(e) {
+  if (!e || typeof e !== "object" || e.v !== 1) return false;
+  if (typeof e.s !== "string" || e.s.length !== 24 || !B64.test(e.s)) return false;
+  if (typeof e.iv !== "string" || e.iv.length !== 16 || !B64.test(e.iv)) return false;
+  if (typeof e.ct !== "string" || e.ct.length < 24 || e.ct.length > 11000 || !B64.test(e.ct)) return false;
+  return validPub(e.spub) && validPub(e.rpub);
+}
+
 /* ---------- views of users ---------- */
 function ownView(u) {
   return { uid: u.uid, username: u.username, displayName: u.displayName, bio: u.bio, hue: u.hue,
     discoverable: u.discoverable !== false, showLastSeen: u.showLastSeen !== false, readReceipts: u.readReceipts !== false,
-    blocked: u.blocked || [], lastSeen: u.lastSeen, created: u.created };
+    blocked: u.blocked || [], pubkey: u.pubkey || null, lastSeen: u.lastSeen, created: u.created };
 }
 function publicView(u) {
   var show = u.showLastSeen !== false;
-  var o = { uid: u.uid, username: u.username, displayName: u.displayName, bio: u.bio, hue: u.hue, showLastSeen: show };
+  var o = { uid: u.uid, username: u.username, displayName: u.displayName, bio: u.bio, hue: u.hue, showLastSeen: show, pubkey: u.pubkey || null };
   if (show) o.lastSeen = u.lastSeen;
   return o;
 }
@@ -153,6 +187,7 @@ async function api(req, res, url) {
     var uname = String(b.username || "").trim(), pw = String(b.password || ""), dn = String(b.displayName || "").trim().slice(0, 30);
     if (!/^[A-Za-z0-9_]{3,20}$/.test(uname)) return fail(res, 400, "Usernames are 3 to 20 letters, numbers or underscores.");
     if (pw.length < 8 || pw.length > 200) return fail(res, 400, "Use a password of 8 to 200 characters.");
+    if (!validPub(b.pubkey)) return fail(res, 400, "Your device could not create an encryption key.");
     var lower = uname.toLowerCase();
     if (db.handles[lower]) return fail(res, 409, "That username is taken. Try another.");
     var uid = "u_" + rid(12), salt = rid(16);
@@ -160,7 +195,7 @@ async function api(req, res, url) {
     try {
       var hash = await hashPassword(pw, salt);
       db.users[uid] = { uid: uid, username: uname, usernameLower: lower, displayName: dn || uname, bio: "", hue: HUES[hashHue(lower) % HUES.length],
-        discoverable: true, showLastSeen: true, readReceipts: true, blocked: [], lastSeen: Date.now(), created: Date.now(), salt: salt, hash: hash };
+        discoverable: true, showLastSeen: true, readReceipts: true, blocked: [], pubkey: b.pubkey, keyUpdated: Date.now(), lastSeen: Date.now(), created: Date.now(), salt: salt, hash: hash };
     } catch (e) { delete db.handles[lower]; return fail(res, 500, "Could not create the account."); }
     var token = newSession(uid); save();
     return send(res, 201, { token: token, me: ownView(db.users[uid]) });
@@ -193,6 +228,10 @@ async function api(req, res, url) {
     if (typeof b3.bio === "string") me.bio = b3.bio.trim().slice(0, 120);
     if (typeof b3.hue === "number" && HUES.indexOf(b3.hue) >= 0) me.hue = b3.hue;
     ["discoverable", "showLastSeen", "readReceipts"].forEach(function (k) { if (typeof b3[k] === "boolean") me[k] = b3[k]; });
+    if (b3.pubkey !== undefined) {
+      if (!validPub(b3.pubkey)) return fail(res, 400, "Invalid encryption key.");
+      if (me.pubkey !== b3.pubkey) { me.pubkey = b3.pubkey; me.keyUpdated = Date.now(); }
+    }
     if (Array.isArray(b3.blocked)) {
       me.blocked = b3.blocked.filter(function (x) { return typeof x === "string" && db.users[x] && x !== me.uid; }).slice(0, 500);
     }
@@ -227,14 +266,16 @@ async function api(req, res, url) {
 
   if (p === "/api/messages" && m === "POST") {
     var b4 = await readJson(req, res); if (!b4) return;
-    var to = String(b4.to || ""), text = String(b4.text || "").trim().slice(0, 2000);
+    var to = String(b4.to || ""), enc = b4.enc;
     var target = db.users[to];
     if (!target) return fail(res, 404, "That user does not exist.");
-    if (!text) return fail(res, 400, "Write a message first.");
+    if (!validEnc(enc)) return fail(res, 400, "Messages must be encrypted on your device before sending.");
     if (to !== me.uid && (target.blocked || []).indexOf(me.uid) >= 0) return fail(res, 403, "You can't message this user.");
     if (to !== me.uid && (me.blocked || []).indexOf(to) >= 0) return fail(res, 403, "Unblock this user to message them.");
+    if (enc.spub !== me.pubkey || enc.rpub !== target.pubkey) return send(res, 409, { error: "Encryption keys changed. Try again.", code: "key_mismatch" });
     var parts = to === me.uid ? [me.uid] : [me.uid, to];
-    var msg = { id: "m" + rid(10), chat: [me.uid, to].sort().join("~"), participants: parts, from: me.uid, to: to, text: text, ts: Date.now() };
+    var msg = { id: "m" + rid(10), chat: [me.uid, to].sort().join("~"), participants: parts, from: me.uid, to: to,
+      enc: { v: 1, s: enc.s, iv: enc.iv, ct: enc.ct, spub: enc.spub, rpub: enc.rpub }, ts: Date.now() };
     db.messages[msg.id] = msg; save();
     parts.forEach(function (uid) { emit(uid, "msg", msg); });
     return send(res, 201, { message: msg });
@@ -246,6 +287,39 @@ async function api(req, res, url) {
     if (!tm || tm.from !== me.uid) return fail(res, 404, "Not found.");
     delete db.messages[tm.id]; save();
     tm.participants.forEach(function (uid) { emit(uid, "del", { id: tm.id }); });
+    return send(res, 200, { ok: true });
+  }
+
+  if (p === "/api/files" && m === "POST") {
+    var fto = String(url.searchParams.get("to") || ""), ftarget = db.users[fto];
+    if (!ftarget) { req.resume(); return fail(res, 404, "That user does not exist."); }
+    if (fto !== me.uid && ((ftarget.blocked || []).indexOf(me.uid) >= 0 || (me.blocked || []).indexOf(fto) >= 0)) { req.resume(); return fail(res, 403, "You can't send files to this user."); }
+    var used = 0; Object.keys(db.files).forEach(function (k) { if (db.files[k].owner === me.uid) used += db.files[k].size; });
+    if (used >= USER_QUOTA) { req.resume(); return fail(res, 403, "Your file storage is full. Delete some messages with files first."); }
+    var buf = await readBinary(req, res, MAX_FILE + 64); if (!buf) return;
+    if (buf.length < 17) return fail(res, 400, "Empty file.");
+    if (used + buf.length > USER_QUOTA) return fail(res, 403, "Your file storage is full. Delete some messages with files first.");
+    var fid = "f" + rid(12);
+    try { await fs.promises.writeFile(path.join(FILES_DIR, fid), buf); } catch (e) { return fail(res, 500, "Could not store the file."); }
+    db.files[fid] = { id: fid, owner: me.uid, participants: fto === me.uid ? [me.uid] : [me.uid, fto], size: buf.length, ts: Date.now() }; save();
+    return send(res, 201, { id: fid, size: buf.length });
+  }
+  var fm = /^\/api\/files\/(f[a-f0-9]{24})$/.exec(p);
+  if (fm && m === "GET") {
+    var fr = db.files[fm[1]];
+    if (!fr || fr.participants.indexOf(me.uid) < 0) return fail(res, 404, "Not found.");
+    var fp = path.join(FILES_DIR, fr.id);
+    return fs.stat(fp, function (err, st) {
+      if (err) return fail(res, 404, "Not found.");
+      res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": st.size, "Cache-Control": "private, no-store", "Content-Disposition": "attachment; filename=\"file.bin\"" });
+      fs.createReadStream(fp).pipe(res);
+    });
+  }
+  if (fm && m === "DELETE") {
+    var fd = db.files[fm[1]];
+    if (!fd || fd.owner !== me.uid) return fail(res, 404, "Not found.");
+    delete db.files[fd.id]; save();
+    fs.unlink(path.join(FILES_DIR, fd.id), function () {});
     return send(res, 200, { ok: true });
   }
 
@@ -294,7 +368,7 @@ function serveStatic(req, res, url) {
   });
 }
 
-var CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+var CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 var server = http.createServer(function (req, res) {
   res.setHeader("X-Content-Type-Options", "nosniff");

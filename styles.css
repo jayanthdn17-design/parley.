@@ -170,3 +170,22 @@ button, .chat, .mi, .tab { touch-action: manipulation; }
 .auth .note { margin-top: 4px; }
 body { margin: 0; }
 #app { height: 100%; }
+
+/* Encryption UI */
+.alertbar { display: flex; align-items: center; gap: 12px; padding: 10px var(--gr) 10px var(--gl); background: color-mix(in srgb, var(--danger) 16%, var(--s1)); border-bottom: 1px solid var(--line); font-size: 14px; }
+.alertbar span { flex: 1; min-width: 0; }
+.code { font-family: var(--font-display); font-size: 1.5rem; letter-spacing: .06em; line-height: 1.5; background: var(--s2); border: 1px solid var(--line); border-radius: 14px; padding: 18px; text-align: center; word-spacing: .3em; font-variant-numeric: tabular-nums; }
+
+/* File sharing */
+.pic { display: block; max-width: min(260px, 100%); max-height: 300px; border-radius: 12px; margin-bottom: 8px; object-fit: cover; background: var(--s2); }
+.pic.pending { width: 220px; height: 120px; display: grid; place-items: center; color: var(--muted); font-size: 13px; }
+.fcard { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.fmeta { flex: 1; min-width: 0; display: grid; }
+.fmeta b { font-weight: 600; overflow-wrap: anywhere; word-break: break-word; }
+.fmeta small { opacity: .75; font-size: 12px; }
+.cap { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chip { display: flex; align-items: center; gap: 10px; margin: 8px var(--gr) 0 var(--gl); padding: 6px 6px 6px 14px; background: var(--s2); border: 1px solid var(--line); border-radius: 12px; min-width: 0; font-size: 14px; }
+.chip .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.chip small { color: var(--muted); flex: none; }
+.chip.err { color: var(--danger); padding: 10px 14px; }
+#comp { background: var(--s1); }
