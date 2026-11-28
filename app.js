@@ -26,7 +26,7 @@
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]; }); }
   function $(id) { return document.getElementById(id); }
   function hashHue(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
-  function nameOf(p) { return p ? (p.displayName || p.username || "Unknown") : "Unknown"; }
+  function nameOf(p) { return p ? (p.displayName || fmtId(p.username) || "Unknown") : "Unknown"; }
   function av(p, sz) {
     var n = nameOf(p), h = p && typeof p.hue === "number" ? p.hue : hashHue(n);
     return '<span class="av" style="--h:' + h + ';--sz:' + (sz || 44) + 'px">' + esc(n.charAt(0).toUpperCase()) + '</span>';
@@ -61,7 +61,7 @@
       });
     }, function () { throw { msg: "Can't reach the server. Check your connection.", status: 0 }; });
   }
-  function forceLogout() { if (S.phase === "app") { logout(true); } }
+  function forceLogout() { reauth(); }
 
   /* ---------- encryption (Web Crypto: ECDH P-256 + HKDF + AES-GCM) ---------- */
   var subtle = window.crypto && window.crypto.subtle;
@@ -259,120 +259,50 @@
       '<h2>Can\'t reach Parley.</h2><p>' + esc(msg || "Check your internet connection and try again.") + '</p><button class="btn" data-act="retry" type="button">Try again</button></div></div>';
   }
 
-  function pwField(id, ph, auto) {
-    return '<div class="pw"><input type="password" id="' + id + '" data-pw="1" autocomplete="' + auto + '" placeholder="' + ph + '"><button type="button" class="pwt" data-act="showpw" aria-label="Show password">Show</button></div>';
-  }
-  function authTabs(active) {
-    return '<div class="seg" role="tablist"><button type="button" role="tab" data-act="tologin" aria-selected="' + (active === "login") + '">Log in</button><button type="button" role="tab" data-act="toregister" aria-selected="' + (active === "register") + '">Create account</button></div>';
-  }
-  function authNote() {
-    return '<div class="note"><b>Encrypted prototype</b><p>Messages and calls are protected on your phone before they leave it. This has not been independently reviewed, so do not rely on it for anything sensitive. The server can still see usernames and when people message or call.</p></div>';
-  }
+  var ID_CH = "abcdefghjkmnpqrstuvwxyz23456789";
+  function fmtId(u) { u = String(u || "").toUpperCase(); return /^[A-Z0-9]{10}$/.test(u) ? u.slice(0, 5) + "-" + u.slice(5) : u; }
+  function newId() { var b = crypto.getRandomValues(new Uint8Array(10)), t = ""; for (var i = 0; i < b.length; i++) t += ID_CH.charAt(b[i] % ID_CH.length); return t; }
+  function randPw() { return toB64(crypto.getRandomValues(new Uint8Array(24)).buffer); }
+  function getCred() { try { var c = JSON.parse(ls("parley.cred") || "null"); return c && c.u && c.p ? c : null; } catch (e) { return null; } }
 
-  function renderAuth(tab, msg) {
-    if (S.phase === "forgot") return renderForgot(msg);
-    if (S.phase === "recovery") return renderRecovery();
-    var reg = S.phase === "register";
-    var h = '<div class="auth gut"><div class="auth-card">' + brand() + authTabs(reg ? "register" : "login");
-    if (reg) {
-      h += '<div><h2>Create your account</h2><p>Choose a username. People find and message you by it, never by phone number.</p></div>' +
-        '<form id="af" novalidate>' +
-        '<label class="lab">Username<div class="pre"><span>@</span><input type="text" id="au" maxlength="20" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="yourname"></div></label>' +
-        '<label class="lab">Display name (optional)<input type="text" id="ad" maxlength="30" autocomplete="nickname" placeholder="How your name appears"></label>' +
-        '<label class="lab">Password' + pwField("ap", "At least 8 characters", "new-password") + '</label>' +
-        '<label class="lab">Confirm password' + pwField("ap2", "Type it again", "new-password") + '</label>' +
-        '<div class="hint err" id="am" role="alert">' + esc(msg || "") + '</div>' +
-        '<button class="btn" id="ab" type="submit">Create account</button></form>' +
-        '<p class="hint">Usernames are 3 to 20 letters, numbers or underscores and cannot be changed later.</p>';
-    } else {
-      h += '<div><h2>Welcome back</h2><p>Log in with your username and password.</p></div>' +
-        '<form id="af" novalidate>' +
-        '<label class="lab">Username<div class="pre"><span>@</span><input type="text" id="au" maxlength="20" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="yourname" value="' + esc(ls("parley.lastuser") || "") + '"></div></label>' +
-        '<label class="lab">Password' + pwField("ap", "Your password", "current-password") + '</label>' +
-        '<div class="hint err" id="am" role="alert">' + esc(msg || "") + '</div>' +
-        '<button class="btn" id="ab" type="submit">Log in</button></form>' +
-        '<button class="linkbtn" data-act="forgot" type="button">Forgot password?</button>';
-    }
-    h += authNote() + '</div></div>';
-    root.innerHTML = h;
+  function renderSetup(msg) {
     setView("list");
-    $("af").addEventListener("submit", function (e) { e.preventDefault(); (reg ? doRegister : doLogin)(); });
-    var first = $(reg || !$("au").value ? "au" : "ap"); if (first) first.focus();
-  }
-
-  function renderForgot(msg) {
-    root.innerHTML = '<div class="auth gut"><div class="auth-card">' + brand() +
-      '<div><h2>Reset your password</h2><p>Enter your username and the recovery code you saved when you made your account. Parley has no email addresses, so it can\'t send you a reset link.</p></div>' +
-      '<form id="af" novalidate>' +
-      '<label class="lab">Username<div class="pre"><span>@</span><input type="text" id="au" maxlength="20" autocomplete="username" autocapitalize="off" spellcheck="false" value="' + esc(ls("parley.lastuser") || "") + '"></div></label>' +
-      '<label class="lab">Recovery code<input type="text" id="rc" maxlength="30" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX-XXXXX-XXXXX"></label>' +
-      '<label class="lab">New password' + pwField("ap", "At least 8 characters", "new-password") + '</label>' +
-      '<label class="lab">Confirm new password' + pwField("ap2", "Type it again", "new-password") + '</label>' +
-      '<div class="hint err" id="am" role="alert">' + esc(msg || "") + '</div>' +
-      '<button class="btn" id="ab" type="submit">Reset password</button></form>' +
-      '<button class="linkbtn" data-act="tologin" type="button">Back to log in</button>' +
-      '<div class="note"><b>Good to know</b><p>Resetting your password signs out every phone. Your encryption key stays on the phone where it was made, so on a new phone your old messages can\'t be read. No recovery code? Then the account can\'t be recovered.</p></div></div></div>';
-    setView("list");
-    $("af").addEventListener("submit", function (e) { e.preventDefault(); doReset(); });
-    $("au").value ? $("rc").focus() : $("au").focus();
-  }
-
-  function recoveryHtml(code) {
-    return '<div class="code" id="rcv">' + esc(code) + '</div><button class="btn alt" data-act="copycode" data-code="' + esc(code) + '" type="button">Copy code</button>';
-  }
-  function showRecovery(r, fresh) { S.pend = { r: r, fresh: fresh }; S.phase = "recovery"; renderRecovery(); }
-  function renderRecovery() {
-    var code = S.pend && S.pend.r.recovery || "";
-    root.innerHTML = '<div class="auth gut"><div class="auth-card">' + brand() +
-      '<div><h2>Save your recovery code</h2><p>If you forget your password, this code is the only way back into your account. It is shown once. Write it down or keep it somewhere safe, and do not share it.</p></div>' +
-      recoveryHtml(code) +
-      '<label class="chk"><input type="checkbox" id="rsaved"> I have saved my recovery code</label>' +
-      '<button class="btn" id="rcont" data-act="rcontinue" type="button" disabled>Continue</button></div></div>';
-    setView("list");
-  }
-
-  function authBusy(on, msg) {
-    var b = $("ab"), m = $("am"); if (b) b.disabled = on; if (m && msg !== undefined) m.textContent = msg;
+    root.innerHTML = '<div class="auth gut"><div class="auth-card">' + brand() + (msg ?
+      '<h2>Couldn\'t set up Parley</h2><p>' + esc(msg) + '</p><button class="btn" data-act="retry" type="button">Try again</button>' :
+      '<h2>Setting up your private ID</h2><p>One moment. No sign-up needed.</p>') + '</div></div>';
   }
 
   function startSession(r, fresh) {
-    S.token = r.token; ls("parley.token", r.token); ls("parley.lastuser", r.me.username);
+    S.token = r.token; ls("parley.token", r.token);
     S.me = r.me; S.uid = r.me.uid; enterApp(fresh);
   }
 
-  function doRegister() {
-    var u = $("au").value.trim(), d = $("ad").value.trim(), p = $("ap").value, p2 = $("ap2").value;
-    if (!/^[A-Za-z0-9_]{3,20}$/.test(u)) return authBusy(false, "Usernames are 3 to 20 letters, numbers or underscores.");
-    if (p.length < 8) return authBusy(false, "Use a password of at least 8 characters.");
-    if (p !== p2) return authBusy(false, "The two passwords do not match.");
-    authBusy(true, "");
-    var kp = null;
-    idb().then(function () { return makeKeyPair(); }, function () { throw { msg: "This browser can't store encryption keys. Turn off private browsing and try again." }; })
-      .then(function (k) { kp = k; return api("POST", "/api/register", { username: u, displayName: d, password: p, pubkey: k.pub }); })
+  /* A phone's identity is a random ID plus a random password kept on the phone. Nobody types either one. */
+  function createIdentity(o) {
+    o = o || {}; var id = o.id || newId(), pw = o.pw || randPw(), kp = null;
+    return idb().then(function () { return makeKeyPair(); }, function () { throw { msg: "This browser can't store encryption keys. Turn off private browsing and try again." }; })
+      .then(function (k) { kp = k; return api("POST", "/api/register", { username: id, displayName: "Guest " + id.slice(0, 4).toUpperCase(), password: pw, pubkey: k.pub }); })
       .then(function (r) {
-        return idbPut(r.me.uid, kp).then(function () { showRecovery(r, true); }, function () { S.token = r.token; throw { msg: "Account created, but this browser could not save its encryption key. Log in again after enabling site storage." }; });
+        return idbPut(r.me.uid, kp).then(function () {
+          ls("parley.cred", JSON.stringify({ u: id, p: pw }));
+          if (!o.id) S.notice = "Your Parley ID is ready. Tap + to show your QR code or enter a friend's ID.";
+          startSession(r, true);
+        }, function () { throw { msg: "This browser could not save the encryption key. Allow site storage and try again." }; });
       })
-      .catch(function (e) { authBusy(false, (e && e.msg) || "Could not create the account. Try again."); });
+      .catch(function (e) { if (e && e.status === 409 && !o.tries) return createIdentity({ tries: 1 }); throw e; });
   }
-
-  function doReset() {
-    var u = $("au").value.trim(), code = $("rc").value.trim(), p = $("ap").value, p2 = $("ap2").value;
-    if (!u) return authBusy(false, "Enter your username.");
-    if (code.replace(/[^A-Za-z0-9]/g, "").length !== 20) return authBusy(false, "The recovery code has 20 letters and numbers.");
-    if (p.length < 8) return authBusy(false, "Use a new password of at least 8 characters.");
-    if (p !== p2) return authBusy(false, "The two passwords do not match.");
-    authBusy(true, "");
-    api("POST", "/api/reset", { username: u, code: code, password: p }).then(function (r) { showRecovery(r, true); })
-      .catch(function (e) { authBusy(false, (e && e.msg) || "Could not reset the password. Try again."); });
+  function loginOrRecreate() {
+    var c = getCred(); if (!c) return createIdentity();
+    return api("POST", "/api/login", { username: c.u, password: c.p }).then(function (r) { startSession(r, true); }, function (e) {
+      if (e && e.status === 401) /* the server forgot this ID (free hosting restarts wipe it): claim it again */
+        return createIdentity({ id: c.u, pw: c.p, tries: 1 }).catch(function (e2) { if (e2 && e2.status === 409) return createIdentity(); throw e2; });
+      throw e;
+    });
   }
-
-  function doLogin() {
-    var u = $("au").value.trim(), p = $("ap").value;
-    if (!u) return authBusy(false, "Enter your username.");
-    if (!p) return authBusy(false, "Enter your password.");
-    authBusy(true, "");
-    api("POST", "/api/login", { username: u, password: p }).then(function (r) { startSession(r, true); })
-      .catch(function (e) { authBusy(false, (e && e.msg) || "Could not log in. Try again."); });
+  function setupFail(e) { if (e && e.status === 0) renderUnavailable(e.msg); else renderSetup((e && e.msg) || "Please try again."); }
+  function reauth() {
+    if (S.phase !== "app" || S.reauthing) return; S.reauthing = true; stopLive(); S.token = null; ls("parley.token", ""); S.phase = "boot"; renderSetup();
+    loginOrRecreate().catch(setupFail).then(function () { S.reauthing = false; });
   }
 
   /* ---------- app ---------- */
@@ -390,7 +320,7 @@
     root.innerHTML = '<div class="shell"><section class="pane pane-list" id="lp" aria-label="Chats"></section><section class="pane pane-main" id="mp" aria-label="Conversation"></section></div>';
     setView("list");
     renderList(); renderMain();
-    loadMessages(); startLive(); syncPush();
+    loadMessages(); startLive(); syncPush(); checkHash();
   }
 
   function loadMessages() {
@@ -435,13 +365,17 @@
     })();
   }
 
-  function logout(forced) {
+  function wipeLocal() {
+    stopLive(); S.token = null; ls("parley.token", ""); ls("parley.cred", ""); S.keys = null; S.keyState = "ok"; S.plain = {}; S.pins = {}; S.notice = "";
+    Object.keys(S.blobs).forEach(function (k) { if (S.blobs[k] && S.blobs[k] !== "failed") URL.revokeObjectURL(S.blobs[k]); });
+    S.blobs = {}; S.picBusy = {}; S.pending = null; S.attachErr = ""; S.seenCalls = {}; clearTimeout(S.hideTimer); S.msgs = []; S.main = null; S.armed = null;
+    S.uid = null; S.me = null; S.prefs = { blocked: [] }; S.profiles = {}; S.seen = {}; S.filter = ""; S.phase = "boot";
+  }
+  function deleteMyId() {
     if (S.call) endCall("", true);
-    pushOffFor(S.token);
-    if (!forced && S.token) api("POST", "/api/logout").catch(function () {});
-    stopLive();
-    S.token = null; ls("parley.token", ""); S.keys = null; S.keyState = "ok"; S.plain = {}; S.pins = {}; S.notice = ""; Object.keys(S.blobs).forEach(function (k) { if (S.blobs[k] && S.blobs[k] !== "failed") URL.revokeObjectURL(S.blobs[k]); }); S.blobs = {}; S.picBusy = {}; S.pending = null; S.attachErr = ""; S.phase = "login"; S.seenCalls = {}; clearTimeout(S.hideTimer); S.msgs = []; S.main = null; S.armed = null; S.uid = null; S.me = null; S.prefs = { blocked: [] }; S.profiles = {}; S.seen = {}; S.filter = "";
-    renderAuth("login", forced ? "Please log in again." : "");
+    var tok = S.token; pushOffFor(tok);
+    var done = function () { wipeLocal(); renderSetup(); createIdentity().catch(setupFail); };
+    api("DELETE", "/api/me").then(done, done);
   }
 
   /* ---------- derived ---------- */
@@ -499,8 +433,8 @@
     if (S.tab === "chats") {
       h += '<header class="bar gut"><h1>Chats</h1><button class="iconbtn" data-act="new" aria-label="New chat">' + ICON.plus + '</button></header>';
       if (S.notice) h += '<div class="note" style="margin:10px var(--gr) 0 var(--gl)"><p>' + esc(S.notice) + '</p><button class="btn alt sm" data-act="dismissnotice" type="button">Got it</button></div>';
-      if (S.me && !S.me.hasRecovery) h += '<div class="note" style="margin:10px var(--gr) 0 var(--gl)"><b>Set up a recovery code</b><p>Without one, a forgotten password can\'t be reset.</p><button class="btn sm" data-act="sub" data-k="account" type="button">Create it now</button></div>';
-      if (S.keyState !== "ok") h += '<div class="note" style="margin:10px var(--gr) 0 var(--gl)"><b>Encryption is off on this device</b><p>Log out and log in again to set it up. You can\'t send messages until then.</p></div>';
+      if (PUSH_OK && Notification.permission === "default" && ls("parley.pushask") !== "1") h += '<div class="note" style="margin:10px var(--gr) 0 var(--gl)"><b>Get alerts</b><p>Turn on notifications so you hear about new messages and calls.</p><div style="display:flex;gap:8px"><button class="btn sm" data-act="sub" data-k="notify" type="button">Turn on</button><button class="btn alt sm" data-act="pushlater" type="button">Not now</button></div></div>';
+      if (S.keyState !== "ok") h += '<div class="note" style="margin:10px var(--gr) 0 var(--gl)"><b>Encryption is off on this device</b><p>Close and reopen Parley. If this stays, delete your ID in Settings to start fresh. You can\'t send messages until then.</p></div>';
       h += '<div class="search"><input type="text" id="flt" placeholder="Search your chats" aria-label="Search your chats" value="' + esc(S.filter) + '" autocomplete="off"></div>';
       var q = S.filter.trim().toLowerCase();
       var list = convs().filter(function (c) {
@@ -511,7 +445,7 @@
       if (!list.length) {
         h += S.msgs.length || q ? '<div class="empty"><h3>No matches</h3>Nothing in your chats matches that search.</div>' :
           (!S.loaded ? '<div class="empty">Loading your chats</div>' :
-          '<div class="empty"><h3>No conversations yet</h3><p>Find someone by their username to start your first private chat.</p><button class="btn" data-act="new">Start a chat</button></div>');
+          '<div class="empty"><h3>No conversations yet</h3><p>Show your QR code or enter a friend\'s ID to start your first private chat.</p><button class="btn" data-act="new">Start a chat</button></div>');
       }
       list.forEach(function (c) {
         var p = S.profiles[c.uid] || { username: "…" }, self = c.uid === S.uid;
@@ -524,15 +458,15 @@
     } else {
       var me = S.me || {};
       h += '<header class="bar gut"><h1>Settings</h1></header><div class="scroll">';
-      h += '<div class="card">' + av(me, 56) + '<div class="who"><b>' + esc(nameOf(me)) + '</b><small>@' + esc(me.username) + '</small></div></div>';
+      h += '<div class="card">' + av(me, 56) + '<div class="who"><b>' + esc(nameOf(me)) + '</b><small>ID ' + esc(fmtId(me.username)) + '</small></div></div>';
       h += '<div class="menu">' +
         mi("profile", "Profile", "Name, bio and avatar color") +
-        mi("privacy", "Privacy", "Who can find you and what others see") +
-        mi("account", "Password and recovery", S.me && S.me.hasRecovery ? "Change password, recovery code" : "Set up a recovery code") +
+        mi("privacy", "Privacy", "What others see about you") +
+        mi("new", "My ID and QR code", "Share it so people can message you") +
         mi("notify", "Notifications", "Alerts for messages and calls") +
         mi("blocked", "Blocked users", S.prefs.blocked.length ? S.prefs.blocked.length + " blocked" : "No one blocked") +
         mi("security", "Security and storage", "How messages are stored today") +
-        '<button class="mi danger" data-act="logout"><span class="t">Log out</span></button></div></div>';
+        '<button class="mi danger" data-act="wipe"><span class="t">' + (S.armedWipe ? 'Tap again to delete everything' : 'Delete my ID and data') + '<small>Erases your messages and ID. You get a new ID.</small></span></button></div></div>';
     }
     var unread = totalUnread();
     h += '<nav class="tabs" role="tablist" aria-label="Sections">' +
@@ -552,7 +486,7 @@
     var mp = $("mp"); if (!mp) return;
     var m = S.main;
     if (!m) {
-      mp.innerHTML = '<div class="ph">' + ICON.chat.replace("<svg", '<svg style="width:48px;height:48px"') + '<h3 style="color:var(--fg)">Select a conversation</h3><span>Pick a chat, or start a new one with a username.</span></div>';
+      mp.innerHTML = '<div class="ph">' + ICON.chat.replace("<svg", '<svg style="width:48px;height:48px"') + '<h3 style="color:var(--fg)">Select a conversation</h3><span>Pick a chat, or start a new one with an ID.</span></div>';
       return;
     }
     if (m.kind === "conv") return renderConv();
@@ -579,7 +513,7 @@
     else if (keyChanged(u)) { sub = "Code changed"; bad = true; }
     else if (isBlocked(u)) sub = "Blocked";
     else if (p.showLastSeen !== false && p.lastSeen) sub = "Last seen " + (Date.now() - p.lastSeen < 300000 ? "just now" : fmtDay(p.lastSeen).toLowerCase() + " at " + fmtTime(p.lastSeen));
-    else sub = "@" + (p.username || "");
+    else sub = fmtId(p.username || "");
     hd.innerHTML = backBtn() + av(p, 40) + '<div class="who"><b>' + esc(self ? "Saved messages" : nameOf(p)) + '</b><small' + (bad ? ' style="color:var(--danger)"' : '') + '>' + esc(sub) + '</small></div>' +
       (self ? '' : '<button class="iconbtn" data-act="call" data-v="0" aria-label="Voice call">' + ICON.phone + '</button><button class="iconbtn" data-act="call" data-v="1" aria-label="Video call">' + ICON.video + '</button><button class="iconbtn" data-act="safety" aria-label="Contact info and security code">' + ICON.lock + '</button>');
     var al = $("alert");
@@ -587,7 +521,7 @@
   }
   function renderComposer() {
     var c = $("comp"); if (!c || !S.main) return;
-    if (S.keyState !== "ok") { c.innerHTML = '<div class="ro"><span>Encryption is off on this device. Log out and log in again to send messages.</span></div>'; return; }
+    if (S.keyState !== "ok") { c.innerHTML = '<div class="ro"><span>Encryption is off on this device. Close and reopen Parley to fix it.</span></div>'; return; }
     if (isBlocked(S.main.uid)) { c.innerHTML = '<div class="ro"><span>You blocked this user.</span><button class="btn alt sm" data-act="toggleblock">Unblock</button></div>'; return; }
     c.innerHTML = '<div id="achip"></div><form class="composer" id="cf"><button type="button" class="iconbtn" data-act="attach" aria-label="Attach a file">' + ICON.attach + '</button><input type="file" id="fi" hidden><textarea id="mi" rows="1" maxlength="2000" placeholder="Message" aria-label="Message"></textarea><button class="send" type="submit" aria-label="Send">' + ICON.send + '</button></form>';
     renderAttachChip();
@@ -618,7 +552,7 @@
       if (mine && i === lastMine && u !== S.uid) status = m.readAt ? "Seen" : "Sent";
       h += '<div class="m' + (mine ? ' mine' : '') + '"><div class="bub">' + bubbleInner(m) + '</div><div class="mt"><span>' + esc(fmtTime(m.ts)) + '</span>' + (S.plain[m.id] && S.plain[m.id].legacy ? '<span>Not encrypted</span>' : '') +
         (status ? '<span>' + status + '</span>' : '') +
-        (mine ? '<button type="button" data-act="del" data-id="' + esc(m.id) + '" class="' + (S.armed === m.id ? 'armed' : '') + '">' + (S.armed === m.id ? 'Confirm delete' : 'Delete') + '</button>' : '') +
+        (S.armed === m.id ? '<button type="button" data-act="delme" data-id="' + esc(m.id) + '" class="armed">Delete for me</button>' + (mine ? '<button type="button" data-act="delall" data-id="' + esc(m.id) + '" class="armed">Delete for everyone</button>' : '') + '<button type="button" data-act="delcancel">Cancel</button>' : '<button type="button" data-act="del" data-id="' + esc(m.id) + '">Delete</button>') +
         '</div></div>';
     });
     box.innerHTML = h;
@@ -677,27 +611,57 @@
   /* ---------- sub pages ---------- */
   function subHead(t) { return '<header class="bar gut">' + backBtn() + '<h2>' + t + '</h2></header>'; }
 
+  function myLink() { return location.origin + "/#add=" + String(S.me.username || "").toLowerCase(); }
   function renderNew() {
-    $("mp").innerHTML = subHead("New chat") + '<div class="scroll"><div class="form"><label class="lab">Find by username<div class="pre"><span>@</span><input type="text" id="nq" maxlength="20" placeholder="username" autocomplete="off" autocapitalize="off" spellcheck="false"></div></label><div id="nr"></div></div></div>';
-    var timer = null, seq = 0;
-    $("nq").addEventListener("input", function () {
-      clearTimeout(timer); var q = this.value.trim().replace(/^@/, "").toLowerCase(), my = ++seq;
-      if (q.length < 2) { $("nr").innerHTML = '<p class="hint">Type at least 2 characters.</p>'; return; }
-      timer = setTimeout(function () {
-        api("GET", "/api/search?q=" + encodeURIComponent(q)).then(function (r) {
-          if (my !== seq) return;
-          var out = r.users || [];
-          out.forEach(function (p) { if (!S.profiles[p.uid]) S.profiles[p.uid] = p; });
-          var h = out.length ? "" : '<p class="hint">No one with that username.</p>';
-          out.forEach(function (p) {
-            h += '<button class="chat" style="padding-inline:0" data-act="open" data-u="' + esc(p.uid) + '">' + av(p, 44) + '<div class="mid"><div class="top"><b>' + esc(p.uid === S.uid ? "Saved messages (you)" : nameOf(p)) + '</b></div><div class="prev">@' + esc(p.username) + '</div></div></button>';
-          });
-          $("nr").innerHTML = h;
-        }).catch(function (e) { if (my === seq) $("nr").innerHTML = '<p class="hint err">' + esc((e && e.msg) || "Search failed.") + '</p>'; });
-      }, 250);
-    });
-    $("nq").focus();
+    var link = myLink(), id = fmtId(S.me.username), canShare = !!navigator.share, canScan = "BarcodeDetector" in window && !!navigator.mediaDevices;
+    $("mp").innerHTML = subHead("Start a chat") + '<div class="scroll"><div class="form">' +
+      '<div class="idcard"><canvas id="qrc" role="img" aria-label="Your QR code"></canvas><div class="idtxt">' + esc(id) + '</div>' +
+      '<p class="hint">Your Parley ID. Let a friend scan this code, or send them the ID or link. Anyone who has it can message and call you.</p>' +
+      '<div class="idbtns"><button class="btn alt sm" data-act="copycode" data-code="' + esc(id) + '" type="button">Copy ID</button><button class="btn alt sm" data-act="copycode" data-code="' + esc(link) + '" type="button">Copy link</button>' + (canShare ? '<button class="btn sm" data-act="shareid" type="button">Share</button>' : '') + '</div></div>' +
+      '<h3>Chat with someone</h3><form id="addf" style="display:grid;gap:12px" novalidate><label class="lab">Their Parley ID<input type="text" id="nq" maxlength="60" placeholder="XXXXX-XXXXX" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>' +
+      '<div class="hint" id="nr" role="status"></div><button class="btn" type="submit">Start chat</button></form>' +
+      (canScan ? '<button class="btn alt" data-act="scan" type="button">Scan their QR code</button>' : '<p class="hint">This browser can\'t scan QR codes inside Parley. Scan it with your phone\'s camera app, which opens Parley, or type the ID.</p>') +
+      '</div></div>';
+    try { ParleyQR.draw($("qrc"), link, 232); } catch (e) { $("qrc").remove(); }
+    $("addf").addEventListener("submit", function (e) { e.preventDefault(); openById($("nq").value, $("nr")); });
   }
+  function openById(raw, msgEl) {
+    var t = String(raw || ""), k = t.indexOf("#add="); if (k >= 0) t = t.slice(k + 5);
+    var q = t.toLowerCase().replace(/[^a-z0-9_]/g, "");
+    function say(m) { if (msgEl && msgEl.isConnected) { msgEl.className = "hint err"; msgEl.textContent = m; } else toast(m); }
+    if (q.length < 3) return say("Enter the full ID, like K7QX9-2MDAB.");
+    if (msgEl && msgEl.isConnected) { msgEl.className = "hint"; msgEl.textContent = "Looking…"; }
+    return api("GET", "/api/search?q=" + encodeURIComponent(q)).then(function (r) {
+      var p = (r.users || [])[0]; if (!p) return say("No one has that ID. Check it and try again.");
+      S.profiles[p.uid] = p; S.tab = "chats"; openMain({ kind: "conv", uid: p.uid });
+    }, function (e) { say((e && e.msg) || "Lookup failed."); });
+  }
+  function checkHash() {
+    var m = /^#add=([A-Za-z0-9_-]{3,30})$/.exec(location.hash || ""); if (!m || S.phase !== "app") return;
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+    openById(m[1], null);
+  }
+  window.addEventListener("hashchange", checkHash);
+
+  var scanner = null;
+  function closeScan() { if (!scanner) return; scanner.stop = true; try { scanner.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} var el = $("scan"); if (el) el.remove(); scanner = null; }
+  function scanQR() {
+    var det; try { det = new BarcodeDetector({ formats: ["qr_code"] }); } catch (e) { return toast("Scanning isn't supported here. Type the ID instead."); }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false }).then(function (stream) {
+      var el = document.createElement("div"); el.id = "scan"; el.className = "callui"; el.setAttribute("role", "dialog"); el.setAttribute("aria-label", "Scan a QR code");
+      el.innerHTML = '<video id="sv" class="rv" style="display:block" autoplay playsinline muted></video><div class="ctop"><h2>Scan a Parley QR code</h2><p>Point the camera at your friend\'s code</p></div><div class="cbar"><div class="cl"><button type="button" class="cbtn end" data-scan="close" aria-label="Cancel">\u2715</button><span>Cancel</span></div></div>';
+      document.body.appendChild(el); var v = $("sv"); v.srcObject = stream; v.play().catch(function () {});
+      var sc = scanner = { stream: stream, stop: false };
+      (function tick() {
+        if (sc.stop) return;
+        det.detect(v).then(function (codes) {
+          for (var i = 0; i < codes.length; i++) { var t = codes[i].rawValue || ""; if (/#add=/.test(t)) { closeScan(); openById(t, $("nr")); return; } }
+          setTimeout(tick, 250);
+        }, function () { setTimeout(tick, 400); });
+      })();
+    }, function () { toast("Allow camera access to scan, or type the ID."); });
+  }
+  document.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest("[data-scan]"); if (b) closeScan(); });
 
   function renderProfile() {
     var p = S.me, hue = typeof p.hue === "number" ? p.hue : hashHue(nameOf(p));
@@ -729,7 +693,7 @@
   }
   function renderPrivacy() {
     $("mp").innerHTML = subHead("Privacy") + '<div class="scroll"><div class="form" style="gap:4px">' +
-      toggleRow("discoverable", "Appear in username search", "When off, people must type your exact username to find you.") +
+      '<p class="hint" style="padding-bottom:8px">Nobody can browse or search for you. Someone can only message you if they have your exact Parley ID or your QR code. Block anyone who bothers you.</p>' +
       toggleRow("showLastSeen", "Show last seen", "Lets people see when you were last active.") +
       toggleRow("readReceipts", "Send read receipts", "Lets senders see when you have read their messages.") +
       '<p class="hint" style="padding-top:14px">These switches change what the app shows others. For how messages are stored, see Security and storage.</p></div></div>';
@@ -740,26 +704,42 @@
     h += list.length ? "" : '<p class="hint">You have not blocked anyone. Blocked people disappear from your chats and cannot be messaged from here.</p>';
     list.forEach(function (u) {
       var p = S.profiles[u] || { username: "Unknown user" };
-      h += '<div class="row-t">' + av(p, 40) + '<div class="t"><b>' + esc(nameOf(p)) + '</b><small>@' + esc(p.username) + '</small></div><button class="btn alt sm" data-act="unblock" data-u="' + esc(u) + '">Unblock</button></div>';
+      h += '<div class="row-t">' + av(p, 40) + '<div class="t"><b>' + esc(nameOf(p)) + '</b><small>' + esc(fmtId(p.username)) + '</small></div><button class="btn alt sm" data-act="unblock" data-u="' + esc(u) + '">Unblock</button></div>';
     });
     $("mp").innerHTML = h + '</div></div>';
     list.forEach(function (u) { if (!S.profiles[u]) fetchProfile(u).then(function () { if (S.main && S.main.kind === "blocked") renderBlocked(); }); });
   }
 
+  function histButtons() {
+    return '<h3 style="margin-top:14px">Chat history</h3><button class="btn alt" data-act="clearme" type="button">Clear chat for me</button><button class="btn danger" data-act="clearall" type="button">Delete chat for everyone</button><div class="hint" id="clrm" role="status"></div>';
+  }
+  function clearChat(scope, el) {
+    var u = S.main && S.main.uid; if (!u) return;
+    if (el.getAttribute("data-sure") !== "1") {
+      el.setAttribute("data-sure", "1"); el.dataset.old = el.textContent; el.textContent = "Tap again to confirm";
+      var h = $("clrm"); if (h) h.textContent = scope === "all" ? "This erases every message in this chat, yours and theirs, for both of you. It can't be undone." : "This clears the chat on this phone only. They keep their copy.";
+      setTimeout(function () { if (el.isConnected) { el.removeAttribute("data-sure"); el.textContent = el.dataset.old || el.textContent; } }, 6000); return;
+    }
+    el.disabled = true;
+    if (scope === "all") S.msgs.forEach(function (m) { if (m.from === S.uid && otherOf(m) === u) { var r = S.plain[m.id]; if (r && r.file) api("DELETE", "/api/files/" + encodeURIComponent(r.file.fid)).catch(function () {}); } });
+    api("POST", "/api/chat/delete", { with: u, scope: scope }).then(function () {
+      S.msgs = S.msgs.filter(function (m) { return otherOf(m) !== u; }); onMessages(); toast(scope === "all" ? "Chat deleted for everyone." : "Chat cleared."); openMain({ kind: "conv", uid: u });
+    }, function (e) { el.disabled = false; toast((e && e.msg) || "Couldn't delete the chat."); });
+  }
   function renderSafety() {
     var u = S.main.uid, p = S.profiles[u] || {}, changed = keyChanged(u), pin = S.pins[u] || {};
     var theirs = p.pubkey, mine = S.keys ? S.keys.pub : null;
     $("mp").innerHTML = subHead("Contact info") + '<div class="scroll"><div class="form"><div class="empty" style="padding:8px 0">Working out the code</div></div></div>';
-    if (!theirs || !mine) { $("mp").innerHTML = subHead("Contact info") + '<div class="scroll"><div class="form"><p class="hint">A security code needs both people to have encryption turned on.</p><button class="btn danger" data-act="toggleblock" type="button">' + (isBlocked(u) ? "Unblock" : "Block") + '</button></div></div>'; return; }
+    if (!theirs || !mine) { $("mp").innerHTML = subHead("Contact info") + '<div class="scroll"><div class="form"><p class="hint">A security code needs both people to have encryption turned on.</p><button class="btn danger" data-act="toggleblock" type="button">' + (isBlocked(u) ? "Unblock" : "Block") + '</button>' + histButtons() + '</div></div>'; return; }
     safetyCode(mine, theirs).then(function (code) {
       if (!S.main || S.main.kind !== "safety") return;
       $("mp").innerHTML = subHead("Contact info") + '<div class="scroll"><div class="form">' +
-        '<div class="who" style="display:flex;align-items:center;gap:12px">' + av(p, 44) + '<div class="who"><b>' + esc(nameOf(p)) + '</b><small>@' + esc(p.username || "") + '</small></div></div>' +
+        '<div class="who" style="display:flex;align-items:center;gap:12px">' + av(p, 44) + '<div class="who"><b>' + esc(nameOf(p)) + '</b><small>' + esc(fmtId(p.username || "")) + '</small></div></div>' +
         (changed ? '<div class="note" style="border-left-color:var(--danger)"><b>This code is new</b><p>' + esc(nameOf(p)) + ' now uses a different encryption key. This happens when they log in on a new phone or reinstall. It can also happen if someone is interfering. Compare the code below with them in person or on a call before accepting.</p><button class="btn" data-act="acceptkey" type="button">Accept new code</button></div>' : '') +
         '<div class="code" aria-label="Security code">' + esc(code) + '</div>' +
         '<p class="hint">Ask ' + esc(nameOf(p)) + ' to open this same screen on their phone. If the numbers are identical, nobody has swapped your keys. Compare them in person or on a call, not by message.</p>' +
         (changed ? '' : '<div class="row-t"><div class="t">Verified<small>Only a note for you on this phone.</small></div><button class="switch" role="switch" data-act="verify" aria-checked="' + (!!pin.verified) + '" aria-label="Mark as verified"></button></div>') +
-        '<button class="btn danger" data-act="toggleblock" type="button" style="margin-top:12px">' + (isBlocked(u) ? "Unblock " : "Block ") + esc(nameOf(p)) + '</button>' +
+        histButtons() + '<button class="btn danger" data-act="toggleblock" type="button" style="margin-top:12px">' + (isBlocked(u) ? "Unblock " : "Block ") + esc(nameOf(p)) + '</button>' +
         '</div></div>';
     });
   }
@@ -770,10 +750,10 @@
       '<div class="note"><b>What is protected</b><p>The words of your messages. Your private key is created on your phone, kept in this browser\'s storage, and never sent to the server.</p></div>' +
       '<div class="note"><b>Files</b><p>Files are locked on your phone with a random key before upload. The key is sent inside the encrypted message, so the server stores only an unreadable file. File names are hidden too. The server can see file sizes and when they were sent. The limit is 10 MB per file.</p></div>' +
       '<div class="note"><b>What is not protected</b><p>The server still sees usernames, profile details, who messages whom, when, and message and file sizes. Past messages are not protected if a key is stolen later, because this version has no forward secrecy.</p></div>' +
-      '<div class="note"><b>Limits to know</b><p><b>One device per account.</b> Logging in on a new phone makes a new key there. Earlier messages can\'t be read on the new phone, and the old phone must log in again to take the account back.</p>' +
+      '<div class="note"><b>Limits to know</b><p><b>Your ID lives on this phone.</b> There is no login, password or recovery. Clearing this app\'s data, or changing phones, means a new ID and the loss of your chats.</p>' +
       '<p><b>Clearing this app\'s data deletes your key.</b> Messages then become unreadable and cannot be recovered. There is no backup or password reset.</p>' +
       '<p><b>Check security codes.</b> The first time you message someone, the app trusts the key the server gives it. Comparing the security code with them is how you catch a swapped key.</p></div>' +
-      '<div class="note"><b>Also true</b><p>Passwords are stored as salted hashes on the server. Block, last seen and read receipts are enforced by the server. Use HTTPS when you open the app.</p></div></div></div>';
+      '<div class="note"><b>Also true</b><p>Anyone who has your ID can send you a message or call you until you block them. Block, last seen and read receipts are enforced by the server. Use HTTPS when you open the app.</p></div></div></div>';
   }
 
   /* ---------- small helpers ---------- */
@@ -785,40 +765,6 @@
     function done(ok) { if (btn) { var o = btn.textContent; btn.textContent = ok ? "Copied" : "Select and copy it"; setTimeout(function () { if (btn.isConnected) btn.textContent = o; }, 2000); } }
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
     else done(false);
-  }
-
-  /* ---------- password and recovery ---------- */
-  function renderAccount() {
-    var me = S.me;
-    $("mp").innerHTML = subHead("Password and recovery") + '<div class="scroll"><div class="form">' +
-      '<h3>Change password</h3><form id="cpf" style="display:grid;gap:12px" novalidate>' +
-      '<label class="lab">Current password' + pwField("cp0", "Current password", "current-password") + '</label>' +
-      '<label class="lab">New password' + pwField("cp1", "At least 8 characters", "new-password") + '</label>' +
-      '<label class="lab">Confirm new password' + pwField("cp2", "Type it again", "new-password") + '</label>' +
-      '<div class="hint" id="cpm" role="status"></div><button class="btn" type="submit">Change password</button></form>' +
-      '<h3 style="margin-top:14px">Recovery code</h3>' +
-      '<p class="hint">' + (me.hasRecovery ? "You have a recovery code. It lets you set a new password if you forget this one. Making a new code cancels the old one." : "You don\'t have a recovery code yet. Without one, a forgotten password can\'t be reset.") + '</p>' +
-      '<form id="rcf" style="display:grid;gap:12px" novalidate><label class="lab">Your password' + pwField("rcp", "Password", "current-password") + '</label>' +
-      '<div class="hint" id="rcm" role="status"></div><button class="btn alt" type="submit">' + (me.hasRecovery ? "Make a new recovery code" : "Create a recovery code") + '</button></form>' +
-      '<div id="rcshow"></div></div></div>';
-    $("cpf").addEventListener("submit", function (e) {
-      e.preventDefault(); var m = $("cpm"), c = $("cp0").value, n = $("cp1").value, n2 = $("cp2").value; m.className = "hint";
-      if (!c) { m.className = "hint err"; m.textContent = "Enter your current password."; return; }
-      if (n.length < 8) { m.className = "hint err"; m.textContent = "Use a new password of at least 8 characters."; return; }
-      if (n !== n2) { m.className = "hint err"; m.textContent = "The two new passwords do not match."; return; }
-      api("POST", "/api/password", { current: c, password: n }).then(function () {
-        $("cp0").value = $("cp1").value = $("cp2").value = ""; m.textContent = "Password changed. Your other phones were logged out.";
-      }).catch(function (er) { m.className = "hint err"; m.textContent = (er && er.msg) || "Could not change the password."; });
-    });
-    $("rcf").addEventListener("submit", function (e) {
-      e.preventDefault(); var m = $("rcm"), p = $("rcp").value; m.className = "hint";
-      if (!p) { m.className = "hint err"; m.textContent = "Enter your password."; return; }
-      api("POST", "/api/recovery", { password: p }).then(function (r) {
-        S.me = r.me; $("rcp").value = ""; m.textContent = "";
-        $("rcshow").innerHTML = '<div class="note"><b>Your new recovery code</b><p>It is shown once. Save it somewhere safe. Any older code no longer works.</p>' + recoveryHtml(r.recovery) + '</div>';
-        renderList();
-      }).catch(function (er) { m.className = "hint err"; m.textContent = (er && er.msg) || "Could not make a recovery code."; });
-    });
   }
 
   /* ---------- notifications (web push; the alert never contains message text) ---------- */
@@ -1078,7 +1024,6 @@
   }
 
   root.addEventListener("change", function (e) {
-    if (e.target && e.target.id === "rsaved") { var rb = $("rcont"); if (rb) rb.disabled = !e.target.checked; return; }
     if (!e.target || e.target.id !== "fi") return;
     var f = e.target.files && e.target.files[0]; e.target.value = ""; if (!f) return;
     if (f.size === 0) { S.pending = null; S.attachErr = "That file is empty."; }
@@ -1093,14 +1038,16 @@
     var el = e.target.closest("[data-act]"); if (!el) return;
     var a = el.getAttribute("data-act");
     if (a === "retry") { boot(); return; }
-    if (a === "showpw") { var f = el.closest("form"), inputs = f ? f.querySelectorAll("input[data-pw]") : [], show = inputs.length && inputs[0].type === "password";
-      Array.prototype.forEach.call(inputs, function (i) { i.type = show ? "text" : "password"; });
-      Array.prototype.forEach.call(f.querySelectorAll(".pwt"), function (b) { b.textContent = show ? "Hide" : "Show"; b.setAttribute("aria-label", show ? "Hide password" : "Show password"); }); return; }
-    if (a === "tologin") { S.phase = "login"; renderAuth(); return; }
-    if (a === "toregister") { S.phase = "register"; renderAuth(); return; }
-    if (a === "forgot") { S.phase = "forgot"; renderAuth(); return; }
     if (a === "copycode") { copyText(el.getAttribute("data-code") || "", el); return; }
-    if (a === "rcontinue") { var pp = S.pend; if (pp) { S.pend = null; startSession(pp.r, pp.fresh); } return; }
+    if (a === "shareid") { navigator.share({ title: "Parley", text: "Message me on Parley. My ID: " + fmtId(S.me.username), url: myLink() }).catch(function () {}); return; }
+    if (a === "scan") { scanQR(); return; }
+    if (a === "pushlater") { ls("parley.pushask", "1"); renderList(); return; }
+    if (a === "clearme") { clearChat("me", el); return; }
+    if (a === "clearall") { clearChat("all", el); return; }
+    if (a === "wipe") { if (!S.armedWipe) { S.armedWipe = true; renderList(); setTimeout(function () { S.armedWipe = false; renderList(); }, 6000); } else { S.armedWipe = false; deleteMyId(); } return; }
+    if (a === "delcancel") { S.armed = null; renderThread(false); return; }
+    if (a === "delme") { var di = el.getAttribute("data-id"); S.armed = null; api("DELETE", "/api/messages/" + encodeURIComponent(di) + "?scope=me").catch(function () {}); S.msgs = S.msgs.filter(function (m) { return m.id !== di; }); onMessages(); return; }
+    if (a === "delall") { var dj = el.getAttribute("data-id"); S.armed = null; var dq = S.plain[dj]; if (dq && dq.file) { api("DELETE", "/api/files/" + encodeURIComponent(dq.file.fid)).catch(function () {}); } api("DELETE", "/api/messages/" + encodeURIComponent(dj)).catch(function () {}); S.msgs = S.msgs.filter(function (m) { return m.id !== dj; }); onMessages(); return; }
     if (a === "call") { startCall(el.getAttribute("data-v") === "1"); return; }
     if (a === "pushon") { pushToggle(el); return; }
     if (a === "pushtest") { pushTest(el); return; }
@@ -1111,19 +1058,12 @@
     if (a === "safety") { var su = S.main && S.main.uid; if (su) { fetchProfile(su, true).then(function () { openMain({ kind: "safety", uid: su }); }); } return; }
     if (a === "acceptkey") { var au = S.main.uid; acceptKey(au); decryptPending(); renderSafety(); renderList(); return; }
     if (a === "verify") { var vu = S.main.uid; if (S.pins[vu]) { S.pins[vu].verified = !S.pins[vu].verified; savePins(); el.setAttribute("aria-checked", String(!!S.pins[vu].verified)); } return; }
-    if (a === "authswitch") { S.phase = S.phase === "register" ? "login" : "register"; renderAuth(); return; }
     if (a === "tab") { S.tab = el.getAttribute("data-t"); renderList(); }
     else if (a === "new") openMain({ kind: "new" });
     else if (a === "open") { S.tab = "chats"; openMain({ kind: "conv", uid: el.getAttribute("data-u") }); }
     else if (a === "sub") openMain({ kind: el.getAttribute("data-k") });
     else if (a === "back") { if (S.main && S.main.kind === "safety") { openMain({ kind: "conv", uid: S.main.uid }); } else { S.main = null; setView("list"); renderMain(); renderList(); } }
-    else if (a === "logout") logout();
-    else if (a === "del") {
-      var id = el.getAttribute("data-id");
-      if (S.armed !== id) { S.armed = id; renderThread(false); return; }
-      S.armed = null; var dr = S.plain[id]; if (dr && dr.file) { api("DELETE", "/api/files/" + encodeURIComponent(dr.file.fid)).catch(function () {}); }
-      api("DELETE", "/api/messages/" + encodeURIComponent(id)).catch(function () {});
-    }
+    else if (a === "del") { S.armed = el.getAttribute("data-id"); renderThread(false); }
     else if (a === "toggleblock") {
       var u = S.main.uid, i = S.prefs.blocked.indexOf(u);
       if (i >= 0) S.prefs.blocked.splice(i, 1); else S.prefs.blocked.push(u);
@@ -1151,15 +1091,18 @@
 
   /* ---------- boot ---------- */
   function boot() {
+    renderSetup();
     var t = ls("parley.token");
-    if (!t) { S.phase = ls("parley.lastuser") ? "login" : "register"; renderAuth(); return; }
-    S.token = t;
-    api("GET", "/api/me").then(function (r) {
-      S.me = r.me; S.uid = r.me.uid; enterApp(false);
-    }).catch(function (e) {
-      if (e && e.status === 0) { S.token = null; renderUnavailable(e.msg); return; }
-      S.token = null; ls("parley.token", ""); S.phase = "login"; renderAuth();
-    });
+    if (t) {
+      S.token = t;
+      api("GET", "/api/me").then(function (r) { S.me = r.me; S.uid = r.me.uid; enterApp(false); }, function (e) {
+        S.token = null; ls("parley.token", "");
+        if (e && e.status === 0) return renderUnavailable(e.msg);
+        loginOrRecreate().catch(setupFail);
+      });
+      return;
+    }
+    loginOrRecreate().catch(setupFail);
   }
   if ("serviceWorker" in navigator && location.protocol.indexOf("http") === 0) {
     window.addEventListener("load", function () { navigator.serviceWorker.register("sw.js").catch(function () {}); });

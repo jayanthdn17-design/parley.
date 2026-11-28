@@ -45,14 +45,14 @@ Steps vary by host and I could not test any of them from here, so follow the hos
 - No password reset, no account deletion, no two-step login.
 - Fonts load from Google Fonts when online; otherwise the phone's default font is used.
 
-## What's new: logins, recovery, calls, notifications
+## What's new: no logins, personal ID and QR, delete options
 
-**Logins.** Log in / Create account tabs, a Show button on password fields, password confirmation, and a clear "Forgot password?" page.
+**No logins.** There is no username, password or sign-up. The first time you open Parley, your phone makes a random personal ID (like K7QX9-2MDAB) and keeps it, along with its own secret, on the phone. Nobody types either one.
 
-**Forgot password.** Parley has no email, so it uses a recovery code (20 letters and numbers) shown once when you create the account. Enter your username and that code to set a new password. A reset logs out every phone. A reset does not restore old messages on a new phone, because the encryption key stays on the phone that made it. No code means no recovery. Existing accounts: open Settings > Password and recovery > Create a recovery code. You can also change your password there.
+**Starting a chat.** Tap + to see your QR code, your ID and a link. A friend can scan the QR code inside Parley (Android Chrome), scan it with the phone's camera app (it opens Parley), or type the ID. Lookups need the exact ID: nobody can browse or search for people. Anyone who has your ID can message or call you until you block them.
 
-**Calls.** Voice and video buttons are in a chat's top bar. Audio and video go directly between the two phones, and the call setup messages are encrypted with the same prototype encryption as chat. Limits: a call only rings if the other person has Parley open, or has alerts turned on. Calls between some mobile networks and strict Wi-Fi need a relay (TURN) server; none is included, so a few calls may fail with "couldn't connect". You can add one with the environment variables TURN_URLS, TURN_USER and TURN_PASS. Not tested on real phones yet. Call audio and video are protected by standard WebRTC encryption, not by Parley's own keys, and this has not been independently reviewed.
+**Delete.** On any message: Delete, then "Delete for me" (only on your phone) or, for your own messages, "Delete for everyone". In Contact info (the lock icon): "Clear chat for me" and "Delete chat for everyone" (erases the whole chat for both people).
 
-**Notifications.** Settings > Notifications turns on alerts for this phone. Alerts only say "New message" or "Incoming call", never the content or sender. Phone battery savers may delay them. The free Render plan restarts and wipes data, which also removes notification registrations: turn them off and on again if alerts stop.
+**Notifications and calls.** Settings > Notifications turns on alerts for messages and calls. They only say "New message" or "Incoming call". Calls go directly between phones; some networks need a relay (TURN) server, not included. Set TURN_URLS, TURN_USER and TURN_PASS on Render to add one.
 
-**Still true.** Free Render forgets everything on restart. The encryption is an unreviewed prototype, one device per account, and the server can see who talks to whom and when.
+**Limits you should know.** Your ID lives only on your phone: clearing app data, uninstalling, or changing phones means a new ID and lost chats, and there is no recovery. Settings > "Delete my ID and data" erases everything and gives you a new ID. The free Render plan wipes the server's data when it restarts; the app then claims your same ID again automatically, but messages and notification settings are gone. The encryption is an unreviewed prototype; the server can see IDs, who talks to whom, and when.

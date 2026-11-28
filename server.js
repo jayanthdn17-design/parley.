@@ -21,7 +21,7 @@ var PORT = parseInt(process.env.PORT || "3000", 10);
 var DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
 var DATA_FILE = path.join(DATA_DIR, "parley-data.json");
 var PUBLIC_DIR = __dirname;
-var PUBLIC_FILES = /^\/(index\.html|styles\.css|app\.js|sw\.js|manifest\.webmanifest|icon-192\.png|icon-512\.png|icon-maskable-512\.png)$/;
+var PUBLIC_FILES = /^\/(index\.html|styles\.css|app\.js|qr\.js|sw\.js|manifest\.webmanifest|icon-192\.png|icon-512\.png|icon-maskable-512\.png)$/;
 var SESSION_MS = 30 * 24 * 3600 * 1000;
 var HUES = [12, 38, 160, 190, 220, 265, 300, 340];
 var scrypt = util.promisify(crypto.scrypt);
@@ -261,11 +261,19 @@ function sendPush(uid, payload, urgent) {
   });
 }
 
+var regs = {};
+setInterval(function () { var t = Date.now(); Object.keys(regs).forEach(function (k) { if (t - regs[k].t > 3600000) delete regs[k]; }); }, 600000).unref();
+function visibleTo(mm, uid) { return mm.participants.indexOf(uid) >= 0 && (mm.hide || []).indexOf(uid) < 0; }
+
 /* ---------- API ---------- */
 async function api(req, res, url) {
   var p = url.pathname, m = req.method;
 
   if (p === "/api/register" && m === "POST") {
+    var rkey0 = "reg:" + clientIp(req), rn = regs[rkey0] || { n: 0, t: Date.now() };
+    if (Date.now() - rn.t > 3600000) rn = { n: 0, t: Date.now() };
+    if (++rn.n > 30) { regs[rkey0] = rn; return fail(res, 429, "Too many new IDs from this network. Try again later."); }
+    regs[rkey0] = rn;
     var b = await readJson(req, res); if (!b) return;
     var uname = String(b.username || "").trim(), pw = String(b.password || ""), dn = String(b.displayName || "").trim().slice(0, 30);
     if (!/^[A-Za-z0-9_]{3,20}$/.test(uname)) return fail(res, 400, "Usernames are 3 to 20 letters, numbers or underscores.");
@@ -425,20 +433,19 @@ async function api(req, res, url) {
   }
 
   if (p === "/api/search" && m === "GET") {
-    var q = String(url.searchParams.get("q") || "").trim().replace(/^@/, "").toLowerCase();
-    if (q.length < 2 || !/^[a-z0-9_]+$/.test(q)) return send(res, 200, { users: [] });
-    var out = [], exact = db.handles[q];
-    if (exact && db.users[exact]) out.push(publicView(db.users[exact]));
-    Object.keys(db.handles).sort().forEach(function (h) {
-      if (out.length >= 10 || h.indexOf(q) !== 0 || h === q) return;
-      var cu = db.users[db.handles[h]]; if (cu && cu.discoverable !== false) out.push(publicView(cu));
-    });
-    return send(res, 200, { users: out });
+    /* exact ID only: no browsing or guessing from a few letters */
+    var q = String(url.searchParams.get("q") || "").trim().replace(/^@/, "").toLowerCase().replace(/[\s-]/g, "");
+    var skey = "search:" + clientIp(req);
+    if (throttled(skey)) return fail(res, 429, "Too many lookups. Wait a minute.");
+    if (!/^[a-z0-9_]{3,20}$/.test(q)) return send(res, 200, { users: [] });
+    var exact = db.handles[q];
+    if (!exact || !db.users[exact]) { noteFail(skey); return send(res, 200, { users: [] }); }
+    return send(res, 200, { users: [publicView(db.users[exact])] });
   }
 
   if (p === "/api/messages" && m === "GET") {
     var list = [];
-    Object.keys(db.messages).forEach(function (k) { var mm = db.messages[k]; if (mm.participants.indexOf(me.uid) >= 0) list.push(mm); });
+    Object.keys(db.messages).forEach(function (k) { var mm = db.messages[k]; if (visibleTo(mm, me.uid)) list.push(mm); });
     list.sort(function (a, b) { return a.ts - b.ts; });
     return send(res, 200, { messages: list.slice(-2000) });
   }
@@ -463,10 +470,41 @@ async function api(req, res, url) {
 
   var dm = /^\/api\/messages\/(m[a-f0-9]{20})$/.exec(p);
   if (dm && m === "DELETE") {
-    var tm = db.messages[dm[1]];
-    if (!tm || tm.from !== me.uid) return fail(res, 404, "Not found.");
+    var tm = db.messages[dm[1]], scope = url.searchParams.get("scope") === "me" ? "me" : "all";
+    if (!tm || tm.participants.indexOf(me.uid) < 0) return fail(res, 404, "Not found.");
+    if (scope === "me") {
+      tm.hide = tm.hide || []; if (tm.hide.indexOf(me.uid) < 0) tm.hide.push(me.uid);
+      if (tm.participants.every(function (u) { return tm.hide.indexOf(u) >= 0; })) delete db.messages[tm.id];
+      save(); emit(me.uid, "del", { id: tm.id });
+      return send(res, 200, { ok: true });
+    }
+    if (tm.from !== me.uid) return fail(res, 403, "You can only delete your own messages for everyone.");
     delete db.messages[tm.id]; save();
     tm.participants.forEach(function (uid) { emit(uid, "del", { id: tm.id }); });
+    return send(res, 200, { ok: true });
+  }
+
+  if (p === "/api/chat/delete" && m === "POST") {
+    var bc = await readJson(req, res); if (!bc) return;
+    var cw = String(bc.with || ""), cs = bc.scope === "all" ? "all" : "me", chatKey = [me.uid, cw].sort().join("~"), cn = 0;
+    Object.keys(db.messages).forEach(function (k) {
+      var mm = db.messages[k]; if (mm.chat !== chatKey || mm.participants.indexOf(me.uid) < 0) return;
+      if (cs === "all") { delete db.messages[k]; mm.participants.forEach(function (u) { emit(u, "del", { id: mm.id }); }); cn++; }
+      else if (visibleTo(mm, me.uid)) {
+        mm.hide = mm.hide || []; mm.hide.push(me.uid); cn++;
+        if (mm.participants.every(function (u) { return mm.hide.indexOf(u) >= 0; })) delete db.messages[k];
+        emit(me.uid, "del", { id: mm.id });
+      }
+    });
+    save();
+    return send(res, 200, { ok: true, deleted: cn });
+  }
+
+  if (p === "/api/me" && m === "DELETE") {
+    var uidDel = me.uid;
+    Object.keys(db.messages).forEach(function (k) { var mm = db.messages[k]; if (mm.participants.indexOf(uidDel) >= 0) { delete db.messages[k]; mm.participants.forEach(function (u) { if (u !== uidDel) emit(u, "del", { id: mm.id }); }); } });
+    Object.keys(db.files).forEach(function (k) { if (db.files[k].owner === uidDel) { fs.unlink(path.join(FILES_DIR, k), function () {}); delete db.files[k]; } });
+    dropSessions(uidDel, null); delete db.push[uidDel]; delete db.handles[me.usernameLower]; delete db.users[uidDel]; save();
     return send(res, 200, { ok: true });
   }
 
@@ -510,7 +548,7 @@ async function api(req, res, url) {
     var n = 0, now = Date.now();
     Object.keys(db.messages).forEach(function (k) {
       var mm = db.messages[k];
-      if (mm.from === other && mm.to === me.uid && !mm.readAt) { mm.readAt = now; n++; mm.participants.forEach(function (uid) { emit(uid, "msg", mm); }); }
+      if (mm.from === other && mm.to === me.uid && !mm.readAt) { mm.readAt = now; n++; mm.participants.forEach(function (uid) { if (visibleTo(mm, uid)) emit(uid, "msg", mm); }); }
     });
     if (n) save();
     return send(res, 200, { ok: true, updated: n });
