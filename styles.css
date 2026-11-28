@@ -189,3 +189,32 @@ body { margin: 0; }
 .chip small { color: var(--muted); flex: none; }
 .chip.err { color: var(--danger); padding: 10px 14px; }
 #comp { background: var(--s1); }
+
+/* ---- password fields, links, toast ---- */
+.pw { position: relative; }
+.pw input { padding-right: 70px; }
+.pwt { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: transparent; border: 0; color: var(--accent); font-weight: 600; font-size: 14px; padding: 10px; }
+.linkbtn { background: none; border: 0; color: var(--accent); font-weight: 600; padding: 10px; justify-self: center; }
+.chk { display: flex; gap: 10px; align-items: center; font-size: 15px; }
+.chk input { width: 20px; height: 20px; flex: none; }
+.btn:disabled { opacity: .45; }
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(24px + env(safe-area-inset-bottom, 0px)); max-width: min(92vw, 420px); background: var(--s3); color: var(--fg); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; font-size: 14px; z-index: 300; box-shadow: 0 8px 30px rgba(0,0,0,.4); }
+
+/* ---- call screen ---- */
+.callui { position: fixed; inset: 0; z-index: 200; background: radial-gradient(120% 80% at 50% 0%, #1c2733, #0a0e13); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: calc(56px + env(safe-area-inset-top, 0px)) 24px calc(40px + env(safe-area-inset-bottom, 0px)); }
+.callui .rv { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; display: none; }
+.callui.vid .rv { display: block; }
+.callui .lv { position: absolute; right: 16px; top: calc(16px + env(safe-area-inset-top, 0px)); width: 96px; height: 128px; object-fit: cover; border-radius: 12px; background: #000; border: 1px solid rgba(255,255,255,.25); display: none; transform: scaleX(-1); z-index: 2; }
+.callui.hasvid .lv { display: block; }
+.callui .ctop { position: relative; z-index: 1; display: grid; justify-items: center; gap: 10px; text-align: center; }
+.callui.vid .ctop { align-self: flex-start; justify-items: start; text-align: left; }
+.callui.vid .ctop .av, .callui.vid .ctop > :first-child { display: none; }
+.callui h2 { margin: 0; font-size: 1.6rem; text-shadow: 0 1px 8px rgba(0,0,0,.6); }
+.callui p { margin: 0; opacity: .85; text-shadow: 0 1px 8px rgba(0,0,0,.6); }
+.cbar { position: relative; z-index: 1; display: flex; gap: 28px; justify-content: center; align-items: flex-start; }
+.cl { display: grid; justify-items: center; gap: 6px; font-size: 12px; }
+.cbtn { width: 64px; height: 64px; border-radius: 50%; border: 0; background: rgba(255,255,255,.16); color: #fff; display: grid; place-items: center; }
+.cbtn svg { width: 26px; height: 26px; }
+.cbtn.on { background: #fff; color: #111; }
+.cbtn.yes { background: #2fbf71; }
+.cbtn.no, .cbtn.end { background: #e5484d; }

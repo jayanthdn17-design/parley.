@@ -15,6 +15,7 @@ var fs = require("fs");
 var path = require("path");
 var crypto = require("crypto");
 var util = require("util");
+var https = require("https");
 
 var PORT = parseInt(process.env.PORT || "3000", 10);
 var DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
@@ -26,14 +27,14 @@ var HUES = [12, 38, 160, 190, 220, 265, 300, 340];
 var scrypt = util.promisify(crypto.scrypt);
 
 /* ---------- storage: one JSON file, written atomically ---------- */
-var db = { users: {}, handles: {}, sessions: {}, messages: {}, files: {} };
+var db = { users: {}, handles: {}, sessions: {}, messages: {}, files: {}, push: {}, vapid: null };
 var FILES_DIR = path.join(DATA_DIR, "files");
 var MAX_FILE = 10 * 1024 * 1024; /* 10 MB of ciphertext per file */
 var USER_QUOTA = 100 * 1024 * 1024;
 try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.mkdirSync(FILES_DIR, { recursive: true }); } catch (e) {}
 try {
   var raw = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
-  db.users = raw.users || {}; db.handles = raw.handles || {}; db.sessions = raw.sessions || {}; db.messages = raw.messages || {}; db.files = raw.files || {};
+  db.users = raw.users || {}; db.handles = raw.handles || {}; db.sessions = raw.sessions || {}; db.messages = raw.messages || {}; db.files = raw.files || {}; db.push = raw.push || {}; db.vapid = raw.vapid || null;
 } catch (e) { /* first run */ }
 var saveTimer = null, saving = false, dirty = false;
 function save() {
@@ -65,12 +66,13 @@ function send(res, code, obj, extra) {
   res.writeHead(code, h); res.end(body);
 }
 function fail(res, code, msg) { send(res, code, { error: msg }); }
-function readJson(req, res) {
+function readJson(req, res, max) {
+  max = max || 16 * 1024;
   return new Promise(function (resolve) {
     var size = 0, chunks = [];
     req.on("data", function (c) {
       size += c.length;
-      if (size > 16 * 1024) { fail(res, 413, "Request too large."); req.destroy(); resolve(null); return; }
+      if (size > max) { fail(res, 413, "Request too large."); req.destroy(); resolve(null); return; }
       chunks.push(c);
     });
     req.on("end", function () {
@@ -111,6 +113,23 @@ function equalHex(a, b) {
   var x = Buffer.from(a, "hex"), y = Buffer.from(b, "hex");
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
+/* ---------- recovery codes ---------- */
+var RC_ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+function newRecoveryCode() {
+  var b = crypto.randomBytes(20), t = "";
+  for (var i = 0; i < 20; i++) t += RC_ALPHA[b[i] % 32];
+  return t.match(/.{5}/g).join("-");
+}
+function normCode(c) { return String(c || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); }
+async function setRecovery(u) {
+  var code = newRecoveryCode();
+  u.rsalt = rid(16); u.rhash = await hashPassword(normCode(code), u.rsalt); save();
+  return code;
+}
+function dropSessions(uid, keepKey) {
+  Object.keys(db.sessions).forEach(function (k) { if (db.sessions[k].uid === uid && k !== keepKey) delete db.sessions[k]; });
+}
+
 function newSession(uid) {
   var token = rid(32);
   db.sessions[sha(token)] = { uid: uid, ts: Date.now() };
@@ -143,11 +162,11 @@ function validPub(p) {
   if (typeof p !== "string" || p.length !== 88 || !B64.test(p)) return false;
   var b = Buffer.from(p, "base64"); return b.length === 65 && b[0] === 4;
 }
-function validEnc(e) {
+function validEnc(e, maxCt) {
   if (!e || typeof e !== "object" || e.v !== 1) return false;
   if (typeof e.s !== "string" || e.s.length !== 24 || !B64.test(e.s)) return false;
   if (typeof e.iv !== "string" || e.iv.length !== 16 || !B64.test(e.iv)) return false;
-  if (typeof e.ct !== "string" || e.ct.length < 24 || e.ct.length > 11000 || !B64.test(e.ct)) return false;
+  if (typeof e.ct !== "string" || e.ct.length < 24 || e.ct.length > (maxCt || 11000) || !B64.test(e.ct)) return false;
   return validPub(e.spub) && validPub(e.rpub);
 }
 
@@ -155,7 +174,7 @@ function validEnc(e) {
 function ownView(u) {
   return { uid: u.uid, username: u.username, displayName: u.displayName, bio: u.bio, hue: u.hue,
     discoverable: u.discoverable !== false, showLastSeen: u.showLastSeen !== false, readReceipts: u.readReceipts !== false,
-    blocked: u.blocked || [], pubkey: u.pubkey || null, lastSeen: u.lastSeen, created: u.created };
+    blocked: u.blocked || [], pubkey: u.pubkey || null, hasRecovery: !!u.rhash, lastSeen: u.lastSeen, created: u.created };
 }
 function publicView(u) {
   var show = u.showLastSeen !== false;
@@ -178,6 +197,70 @@ setInterval(function () {
   Object.keys(streams).forEach(function (uid) { streams[uid].forEach(function (r) { try { r.write(": ping\n\n"); } catch (e) {} }); });
 }, 25000).unref();
 
+/* ---------- web push (RFC 8030 / 8291 / 8292), no dependencies ---------- */
+var pendingCalls = {}; /* callee uid -> { cid, from, list, ts } so a call can ring after the app wakes from a push */
+var sigRate = {};
+var PUSH_HOSTS = ["fcm.googleapis.com", "android.googleapis.com", "updates.push.services.mozilla.com", "push.services.mozilla.com", "web.push.apple.com", "notify.windows.com"];
+function pushHostOk(ep) {
+  if (typeof ep !== "string" || ep.length > 1000) return false;
+  var u; try { u = new URL(ep); } catch (e) { return false; }
+  if (u.protocol !== "https:" || u.port || u.username || u.password) return false;
+  return PUSH_HOSTS.some(function (h) { return u.hostname === h || u.hostname.slice(-(h.length + 1)) === "." + h; });
+}
+function vapid() {
+  if (!db.vapid) {
+    var kp = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    var jwk = kp.privateKey.export({ format: "jwk" });
+    db.vapid = { d: jwk.d, x: jwk.x, y: jwk.y, pub: Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")]).toString("base64url") };
+    save();
+  }
+  return db.vapid;
+}
+function vapidAuth(endpoint) {
+  var v = vapid(), key = crypto.createPrivateKey({ key: { kty: "EC", crv: "P-256", x: v.x, y: v.y, d: v.d }, format: "jwk" });
+  var h = Buffer.from(JSON.stringify({ typ: "JWT", alg: "ES256" })).toString("base64url");
+  var c = Buffer.from(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: process.env.VAPID_SUBJECT || "mailto:noreply@parley.invalid" })).toString("base64url");
+  var sig = crypto.sign("sha256", Buffer.from(h + "." + c), { key: key, dsaEncoding: "ieee-p1363" }).toString("base64url");
+  return "vapid t=" + h + "." + c + "." + sig + ", k=" + v.pub;
+}
+function encryptPush(plain, uaPub, auth, o) {
+  var ecdh = crypto.createECDH("prime256v1");
+  if (o && o.asPriv) ecdh.setPrivateKey(o.asPriv); else ecdh.generateKeys();
+  var asPub = ecdh.getPublicKey(), secret = ecdh.computeSecret(uaPub);
+  var keyInfo = Buffer.concat([Buffer.from("WebPush: info\0"), uaPub, asPub]);
+  var ikm = Buffer.from(crypto.hkdfSync("sha256", secret, auth, keyInfo, 32));
+  var salt = (o && o.salt) || crypto.randomBytes(16);
+  var cek = Buffer.from(crypto.hkdfSync("sha256", ikm, salt, Buffer.from("Content-Encoding: aes128gcm\0"), 16));
+  var nonce = Buffer.from(crypto.hkdfSync("sha256", ikm, salt, Buffer.from("Content-Encoding: nonce\0"), 12));
+  var ci = crypto.createCipheriv("aes-128-gcm", cek, nonce);
+  var ct = Buffer.concat([ci.update(Buffer.concat([Buffer.from(plain), Buffer.from([2])])), ci.final(), ci.getAuthTag()]);
+  var rs = Buffer.alloc(4); rs.writeUInt32BE(4096);
+  return Buffer.concat([salt, rs, Buffer.from([asPub.length]), asPub, ct]);
+}
+var lastPush = {};
+function sendPush(uid, payload, urgent) {
+  var subs = db.push[uid]; if (!subs) return;
+  var now = Date.now(); if (!urgent && lastPush[uid] && now - lastPush[uid] < 3000) return; lastPush[uid] = now;
+  var body = JSON.stringify(payload);
+  Object.keys(subs).forEach(function (k) {
+    var sub = subs[k];
+    try {
+      var data = encryptPush(body, Buffer.from(sub.p256dh, "base64url"), Buffer.from(sub.auth, "base64url"));
+      var u = new URL(sub.endpoint);
+      var r = https.request({ method: "POST", hostname: u.hostname, path: u.pathname + u.search, timeout: 10000, headers: {
+        "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "Content-Length": data.length,
+        "TTL": payload.t === "call" ? "30" : "86400", "Urgency": "high", "Topic": payload.t === "msg" ? "parleymsg" : payload.t === "call" ? "parleycall" : "parleytest",
+        "Authorization": vapidAuth(sub.endpoint) } }, function (resp) {
+        resp.resume();
+        if (resp.statusCode === 404 || resp.statusCode === 410) { delete subs[k]; save(); }
+        else if (resp.statusCode >= 400) console.error("push rejected", resp.statusCode, u.hostname);
+      });
+      r.on("error", function () {}); r.on("timeout", function () { r.destroy(); });
+      r.end(data);
+    } catch (e) { console.error("push failed", e.message); }
+  });
+}
+
 /* ---------- API ---------- */
 async function api(req, res, url) {
   var p = url.pathname, m = req.method;
@@ -197,8 +280,9 @@ async function api(req, res, url) {
       db.users[uid] = { uid: uid, username: uname, usernameLower: lower, displayName: dn || uname, bio: "", hue: HUES[hashHue(lower) % HUES.length],
         discoverable: true, showLastSeen: true, readReceipts: true, blocked: [], pubkey: b.pubkey, keyUpdated: Date.now(), lastSeen: Date.now(), created: Date.now(), salt: salt, hash: hash };
     } catch (e) { delete db.handles[lower]; return fail(res, 500, "Could not create the account."); }
+    var recovery = await setRecovery(db.users[uid]);
     var token = newSession(uid); save();
-    return send(res, 201, { token: token, me: ownView(db.users[uid]) });
+    return send(res, 201, { token: token, me: ownView(db.users[uid]), recovery: recovery });
   }
 
   if (p === "/api/login" && m === "POST") {
@@ -215,9 +299,104 @@ async function api(req, res, url) {
     return send(res, 200, { token: newSession(u.uid), me: ownView(u) });
   }
 
+  if (p === "/api/reset" && m === "POST") {
+    var br = await readJson(req, res); if (!br) return;
+    var rn = String(br.username || "").trim().toLowerCase(), rcode = normCode(br.code), npw = String(br.password || "");
+    var rkey = "reset:" + clientIp(req) + ":" + rn;
+    if (throttled(rkey)) return fail(res, 429, "Too many attempts. Wait a minute and try again.");
+    if (npw.length < 8 || npw.length > 200) return fail(res, 400, "Use a password of 8 to 200 characters.");
+    var rid0 = db.handles[rn], ru = rid0 && db.users[rid0], rok = false;
+    if (ru && ru.rhash && rcode.length === 20) { try { rok = equalHex(await hashPassword(rcode, ru.rsalt), ru.rhash); } catch (e) { rok = false; } }
+    else { try { await hashPassword(rcode, "00".repeat(16)); } catch (e) {} }
+    if (!rok) { noteFail(rkey); return fail(res, 401, "That username and recovery code don't match."); }
+    delete attempts[rkey];
+    ru.salt = rid(16); ru.hash = await hashPassword(npw, ru.salt);
+    dropSessions(ru.uid); db.push[ru.uid] = {};
+    var newrc = await setRecovery(ru); ru.lastSeen = Date.now();
+    return send(res, 200, { token: newSession(ru.uid), me: ownView(ru), recovery: newrc });
+  }
+
   var auth = authOf(req);
   if (!auth) return fail(res, 401, "Please log in.");
   var me = auth.user; touch(me);
+
+  if (p === "/api/password" && m === "POST") {
+    var bp = await readJson(req, res); if (!bp) return;
+    var cur = String(bp.current || ""), np2 = String(bp.password || ""), pkey = "pw:" + me.uid;
+    if (throttled(pkey)) return fail(res, 429, "Too many attempts. Wait a minute and try again.");
+    if (np2.length < 8 || np2.length > 200) return fail(res, 400, "Use a password of 8 to 200 characters.");
+    var pok = false; try { pok = cur.length <= 200 && equalHex(await hashPassword(cur, me.salt), me.hash); } catch (e) {}
+    if (!pok) { noteFail(pkey); return fail(res, 401, "Your current password is wrong."); }
+    me.salt = rid(16); me.hash = await hashPassword(np2, me.salt);
+    dropSessions(me.uid, auth.key); save();
+    return send(res, 200, { ok: true });
+  }
+  if (p === "/api/recovery" && m === "POST") {
+    var bq = await readJson(req, res); if (!bq) return;
+    var qpw = String(bq.password || ""), qkey = "pw:" + me.uid;
+    if (throttled(qkey)) return fail(res, 429, "Too many attempts. Wait a minute and try again.");
+    var qok = false; try { qok = qpw.length <= 200 && equalHex(await hashPassword(qpw, me.salt), me.hash); } catch (e) {}
+    if (!qok) { noteFail(qkey); return fail(res, 401, "Your password is wrong."); }
+    var code2 = await setRecovery(me);
+    return send(res, 200, { recovery: code2, me: ownView(me) });
+  }
+
+  if (p === "/api/ice" && m === "GET") {
+    var ice = [{ urls: "stun:stun.l.google.com:19302" }, { urls: "stun:stun1.l.google.com:19302" }];
+    if (process.env.TURN_URLS && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
+      ice.push({ urls: process.env.TURN_URLS.split(",").map(function (x) { return x.trim(); }).filter(Boolean), username: process.env.TURN_USERNAME, credential: process.env.TURN_CREDENTIAL });
+    }
+    return send(res, 200, { iceServers: ice, relay: !!process.env.TURN_URLS });
+  }
+
+  if (p === "/api/push/key" && m === "GET") return send(res, 200, { key: vapid().pub });
+  if (p === "/api/push/subscribe" && m === "POST") {
+    var bs = await readJson(req, res); if (!bs) return;
+    var ep = String(bs.endpoint || ""), k1 = bs.keys && String(bs.keys.p256dh || ""), k2 = bs.keys && String(bs.keys.auth || "");
+    if (!pushHostOk(ep)) return fail(res, 400, "Unsupported notification service.");
+    var kb = k1 && /^[A-Za-z0-9_-]{87}$/.test(k1) ? Buffer.from(k1, "base64url") : null, ab = k2 && /^[A-Za-z0-9_-]{22}$/.test(k2) ? Buffer.from(k2, "base64url") : null;
+    if (!kb || kb.length !== 65 || kb[0] !== 4 || !ab || ab.length !== 16) return fail(res, 400, "Invalid notification keys.");
+    var subs = db.push[me.uid] || (db.push[me.uid] = {});
+    subs[sha(ep)] = { endpoint: ep, p256dh: k1, auth: k2, ts: Date.now() };
+    var ids = Object.keys(subs).sort(function (a, b) { return subs[a].ts - subs[b].ts; });
+    while (ids.length > 5) delete subs[ids.shift()];
+    save();
+    return send(res, 200, { ok: true });
+  }
+  if (p === "/api/push/unsubscribe" && m === "POST") {
+    var bu = await readJson(req, res); if (!bu) return;
+    var us = db.push[me.uid]; if (us && typeof bu.endpoint === "string") { delete us[sha(bu.endpoint)]; save(); }
+    return send(res, 200, { ok: true });
+  }
+  if (p === "/api/push/test" && m === "POST") {
+    var n0 = Object.keys(db.push[me.uid] || {}).length;
+    if (n0) sendPush(me.uid, { t: "test" }, true);
+    return send(res, 200, { devices: n0 });
+  }
+
+  if (p === "/api/signal" && m === "POST") {
+    var bg = await readJson(req, res, 64 * 1024); if (!bg) return;
+    var sto = String(bg.to || ""), skind = String(bg.kind || ""), scid = String(bg.cid || "");
+    if (!/^[a-f0-9]{16,32}$/.test(scid) || ["offer", "answer", "ice", "end", "decline", "busy"].indexOf(skind) < 0) return fail(res, 400, "Invalid call signal.");
+    var st = db.users[sto]; if (!st || sto === me.uid) return fail(res, 404, "That user does not exist.");
+    if ((st.blocked || []).indexOf(me.uid) >= 0 || (me.blocked || []).indexOf(sto) >= 0) return fail(res, 403, "You can't call this user.");
+    if (!validEnc(bg.enc, 40000)) return fail(res, 400, "Call signals must be encrypted.");
+    if (bg.enc.spub !== me.pubkey || bg.enc.rpub !== st.pubkey) return send(res, 409, { error: "Encryption keys changed. Try again.", code: "key_mismatch" });
+    var now = Date.now(), win = sigRate[me.uid] || (sigRate[me.uid] = []);
+    while (win.length && now - win[0] > 60000) win.shift();
+    if (win.length >= 300) return fail(res, 429, "Too many call signals. Wait a moment.");
+    win.push(now);
+    var sig = { from: me.uid, to: sto, kind: skind, cid: scid, enc: { v: 1, s: bg.enc.s, iv: bg.enc.iv, ct: bg.enc.ct, spub: bg.enc.spub, rpub: bg.enc.rpub }, ts: now };
+    var pend = pendingCalls[sto];
+    if (skind === "offer") { pendingCalls[sto] = { cid: scid, from: me.uid, list: [sig], ts: now }; if (!streams[sto]) sendPush(sto, { t: "call" }, true); }
+    else if (skind === "ice" && pend && pend.cid === scid && pend.list.length < 60) pend.list.push(sig);
+    else if (skind !== "ice") {
+      if (pend && pend.cid === scid) delete pendingCalls[sto];
+      var mine = pendingCalls[me.uid]; if (mine && mine.cid === scid) delete pendingCalls[me.uid];
+    }
+    emit(sto, "signal", sig);
+    return send(res, 200, { ok: true, online: !!streams[sto] });
+  }
 
   if (p === "/api/logout" && m === "POST") { delete db.sessions[auth.key]; save(); return send(res, 200, { ok: true }); }
   if (p === "/api/me" && m === "GET") return send(res, 200, { me: ownView(me) });
@@ -278,6 +457,7 @@ async function api(req, res, url) {
       enc: { v: 1, s: enc.s, iv: enc.iv, ct: enc.ct, spub: enc.spub, rpub: enc.rpub }, ts: Date.now() };
     db.messages[msg.id] = msg; save();
     parts.forEach(function (uid) { emit(uid, "msg", msg); });
+    if (to !== me.uid && !streams[to]) sendPush(to, { t: "msg" }, false);
     return send(res, 201, { message: msg });
   }
 
@@ -341,6 +521,9 @@ async function api(req, res, url) {
     res.write("retry: 3000\n\n");
     var set = streams[me.uid] || (streams[me.uid] = new Set());
     set.add(res);
+    var pcall = pendingCalls[me.uid];
+    if (pcall && Date.now() - pcall.ts < 45000) pcall.list.forEach(function (sg) { res.write("event: signal\ndata: " + JSON.stringify(sg) + "\n\n"); });
+    else if (pcall) delete pendingCalls[me.uid];
     req.on("close", function () { set.delete(res); if (!set.size) delete streams[me.uid]; });
     return;
   }
@@ -386,4 +569,5 @@ var server = http.createServer(function (req, res) {
   serveStatic(req, res, url);
 });
 server.keepAliveTimeout = 65000;
-server.listen(PORT, function () { console.log("Parley listening on port " + PORT + ", data in " + DATA_DIR); });
+if (require.main === module) server.listen(PORT, function () { console.log("Parley listening on port " + PORT + ", data in " + DATA_DIR); });
+module.exports = { encryptPush: encryptPush, pushHostOk: pushHostOk, server: server };

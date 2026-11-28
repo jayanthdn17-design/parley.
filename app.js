@@ -6,6 +6,9 @@
     plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
     chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 01-11.6 7.1L4 20.5l1.4-4.7A8 8 0 1121 12z"/></svg>',
     gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.9.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.9l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.9.3h0a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5h0a1.7 1.7 0 001.9-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.9v0a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>',
+    phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 01-2.18 2 19.8 19.8 0 01-8.63-3.07 19.5 19.5 0 01-6-6 19.8 19.8 0 01-3.07-8.67A2 2 0 014.11 2h3a2 2 0 012 1.72c.13.96.36 1.9.7 2.81a2 2 0 01-.45 2.11L8.09 9.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0122 16.92z"/></svg>',
+    video: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="13" height="12" rx="2"/><path d="M22 8l-7 4 7 4z"/></svg>',
+    mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v4"/></svg>',
     attach: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>',
     lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 118 0v3"/></svg>',
     chev: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>'
@@ -15,7 +18,7 @@
   var S = {
     phase: "boot", token: null, live: null, uid: null, me: null, prefs: { blocked: [] },
     tab: "chats", main: null, msgs: [], loaded: false, profiles: {}, filter: "",
-    seen: {}, armed: null, receiptsTried: {}, authTab: "login", keys: null, keyState: "ok", pins: {}, plain: {}, deciding: {}, notice: "", pending: null, attachErr: "", blobs: {}, picBusy: {}, picQ: Promise.resolve(), sending: false
+    seen: {}, armed: null, receiptsTried: {}, authTab: "login", keys: null, keyState: "ok", pins: {}, plain: {}, deciding: {}, notice: "", pending: null, attachErr: "", call: null, seenCalls: {}, hideTimer: null, pend: null, blobs: {}, picBusy: {}, picQ: Promise.resolve(), sending: false
   };
 
   function ss(k, v) { try { if (v === undefined) return sessionStorage.getItem(k); if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) {} return null; }
@@ -256,36 +259,76 @@
       '<h2>Can\'t reach Parley.</h2><p>' + esc(msg || "Check your internet connection and try again.") + '</p><button class="btn" data-act="retry" type="button">Try again</button></div></div>';
   }
 
+  function pwField(id, ph, auto) {
+    return '<div class="pw"><input type="password" id="' + id + '" data-pw="1" autocomplete="' + auto + '" placeholder="' + ph + '"><button type="button" class="pwt" data-act="showpw" aria-label="Show password">Show</button></div>';
+  }
+  function authTabs(active) {
+    return '<div class="seg" role="tablist"><button type="button" role="tab" data-act="tologin" aria-selected="' + (active === "login") + '">Log in</button><button type="button" role="tab" data-act="toregister" aria-selected="' + (active === "register") + '">Create account</button></div>';
+  }
+  function authNote() {
+    return '<div class="note"><b>Encrypted prototype</b><p>Messages and calls are protected on your phone before they leave it. This has not been independently reviewed, so do not rely on it for anything sensitive. The server can still see usernames and when people message or call.</p></div>';
+  }
+
   function renderAuth(tab, msg) {
+    if (S.phase === "forgot") return renderForgot(msg);
+    if (S.phase === "recovery") return renderRecovery();
     var reg = S.phase === "register";
-    var h = '<div class="auth gut"><div class="auth-card">' + brand();
+    var h = '<div class="auth gut"><div class="auth-card">' + brand() + authTabs(reg ? "register" : "login");
     if (reg) {
-      h += '<div><h2>Create your account</h2><p>Choose a username. Other people find and message you by it, never by phone number.</p></div>' +
+      h += '<div><h2>Create your account</h2><p>Choose a username. People find and message you by it, never by phone number.</p></div>' +
         '<form id="af" novalidate>' +
         '<label class="lab">Username<div class="pre"><span>@</span><input type="text" id="au" maxlength="20" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="yourname"></div></label>' +
         '<label class="lab">Display name (optional)<input type="text" id="ad" maxlength="30" autocomplete="nickname" placeholder="How your name appears"></label>' +
-        '<label class="lab">Password<input type="password" id="ap" autocomplete="new-password" placeholder="At least 8 characters"></label>' +
-        '<label class="lab">Confirm password<input type="password" id="ap2" autocomplete="new-password"></label>' +
+        '<label class="lab">Password' + pwField("ap", "At least 8 characters", "new-password") + '</label>' +
+        '<label class="lab">Confirm password' + pwField("ap2", "Type it again", "new-password") + '</label>' +
         '<div class="hint err" id="am" role="alert">' + esc(msg || "") + '</div>' +
         '<button class="btn" id="ab" type="submit">Create account</button></form>' +
-        '<p class="hint">3 to 20 characters: letters, numbers and underscores. Usernames cannot be changed later in this prototype.</p>' +
-        '<button class="btn alt" data-act="authswitch" type="button">I already have an account</button>';
+        '<p class="hint">Usernames are 3 to 20 letters, numbers or underscores and cannot be changed later.</p>';
     } else {
       h += '<div><h2>Welcome back</h2><p>Log in with your username and password.</p></div>' +
         '<form id="af" novalidate>' +
         '<label class="lab">Username<div class="pre"><span>@</span><input type="text" id="au" maxlength="20" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="yourname" value="' + esc(ls("parley.lastuser") || "") + '"></div></label>' +
-        '<label class="lab">Password<input type="password" id="ap" autocomplete="current-password" placeholder="Your password"></label>' +
+        '<label class="lab">Password' + pwField("ap", "Your password", "current-password") + '</label>' +
         '<div class="hint err" id="am" role="alert">' + esc(msg || "") + '</div>' +
         '<button class="btn" id="ab" type="submit">Log in</button></form>' +
-        '<button class="btn alt" data-act="authswitch" type="button">Create a new account</button>';
+        '<button class="linkbtn" data-act="forgot" type="button">Forgot password?</button>';
     }
-    h += '<div class="note"><b>Encrypted prototype</b><p>Messages are locked on your phone before they are sent. This has not been independently reviewed, so do not rely on it for anything sensitive. The server can still see usernames and when people message.</p></div>';
-    h += '</div></div>';
+    h += authNote() + '</div></div>';
     root.innerHTML = h;
     setView("list");
-    var f = $("af");
-    f.addEventListener("submit", function (e) { e.preventDefault(); (reg ? doRegister : doLogin)(); });
+    $("af").addEventListener("submit", function (e) { e.preventDefault(); (reg ? doRegister : doLogin)(); });
     var first = $(reg || !$("au").value ? "au" : "ap"); if (first) first.focus();
+  }
+
+  function renderForgot(msg) {
+    root.innerHTML = '<div class="auth gut"><div class="auth-card">' + brand() +
+      '<div><h2>Reset your password</h2><p>Enter your username and the recovery code you saved when you made your account. Parley has no email addresses, so it can\'t send you a reset link.</p></div>' +
+      '<form id="af" novalidate>' +
+      '<label class="lab">Username<div class="pre"><span>@</span><input type="text" id="au" maxlength="20" autocomplete="username" autocapitalize="off" spellcheck="false" value="' + esc(ls("parley.lastuser") || "") + '"></div></label>' +
+      '<label class="lab">Recovery code<input type="text" id="rc" maxlength="30" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX-XXXXX-XXXXX"></label>' +
+      '<label class="lab">New password' + pwField("ap", "At least 8 characters", "new-password") + '</label>' +
+      '<label class="lab">Confirm new password' + pwField("ap2", "Type it again", "new-password") + '</label>' +
+      '<div class="hint err" id="am" role="alert">' + esc(msg || "") + '</div>' +
+      '<button class="btn" id="ab" type="submit">Reset password</button></form>' +
+      '<button class="linkbtn" data-act="tologin" type="button">Back to log in</button>' +
+      '<div class="note"><b>Good to know</b><p>Resetting your password signs out every phone. Your encryption key stays on the phone where it was made, so on a new phone your old messages can\'t be read. No recovery code? Then the account can\'t be recovered.</p></div></div></div>';
+    setView("list");
+    $("af").addEventListener("submit", function (e) { e.preventDefault(); doReset(); });
+    $("au").value ? $("rc").focus() : $("au").focus();
+  }
+
+  function recoveryHtml(code) {
+    return '<div class="code" id="rcv">' + esc(code) + '</div><button class="btn alt" data-act="copycode" data-code="' + esc(code) + '" type="button">Copy code</button>';
+  }
+  function showRecovery(r, fresh) { S.pend = { r: r, fresh: fresh }; S.phase = "recovery"; renderRecovery(); }
+  function renderRecovery() {
+    var code = S.pend && S.pend.r.recovery || "";
+    root.innerHTML = '<div class="auth gut"><div class="auth-card">' + brand() +
+      '<div><h2>Save your recovery code</h2><p>If you forget your password, this code is the only way back into your account. It is shown once. Write it down or keep it somewhere safe, and do not share it.</p></div>' +
+      recoveryHtml(code) +
+      '<label class="chk"><input type="checkbox" id="rsaved"> I have saved my recovery code</label>' +
+      '<button class="btn" id="rcont" data-act="rcontinue" type="button" disabled>Continue</button></div></div>';
+    setView("list");
   }
 
   function authBusy(on, msg) {
@@ -307,9 +350,20 @@
     idb().then(function () { return makeKeyPair(); }, function () { throw { msg: "This browser can't store encryption keys. Turn off private browsing and try again." }; })
       .then(function (k) { kp = k; return api("POST", "/api/register", { username: u, displayName: d, password: p, pubkey: k.pub }); })
       .then(function (r) {
-        return idbPut(r.me.uid, kp).then(function () { startSession(r, true); }, function () { S.token = r.token; throw { msg: "Account created, but this browser could not save its encryption key. Log in again after enabling site storage." }; });
+        return idbPut(r.me.uid, kp).then(function () { showRecovery(r, true); }, function () { S.token = r.token; throw { msg: "Account created, but this browser could not save its encryption key. Log in again after enabling site storage." }; });
       })
       .catch(function (e) { authBusy(false, (e && e.msg) || "Could not create the account. Try again."); });
+  }
+
+  function doReset() {
+    var u = $("au").value.trim(), code = $("rc").value.trim(), p = $("ap").value, p2 = $("ap2").value;
+    if (!u) return authBusy(false, "Enter your username.");
+    if (code.replace(/[^A-Za-z0-9]/g, "").length !== 20) return authBusy(false, "The recovery code has 20 letters and numbers.");
+    if (p.length < 8) return authBusy(false, "Use a new password of at least 8 characters.");
+    if (p !== p2) return authBusy(false, "The two passwords do not match.");
+    authBusy(true, "");
+    api("POST", "/api/reset", { username: u, code: code, password: p }).then(function (r) { showRecovery(r, true); })
+      .catch(function (e) { authBusy(false, (e && e.msg) || "Could not reset the password. Try again."); });
   }
 
   function doLogin() {
@@ -336,7 +390,7 @@
     root.innerHTML = '<div class="shell"><section class="pane pane-list" id="lp" aria-label="Chats"></section><section class="pane pane-main" id="mp" aria-label="Conversation"></section></div>';
     setView("list");
     renderList(); renderMain();
-    loadMessages(); startLive();
+    loadMessages(); startLive(); syncPush();
   }
 
   function loadMessages() {
@@ -352,6 +406,7 @@
     if (!type || !data) return;
     var d; try { d = JSON.parse(data); } catch (e) { return; }
     if (type === "msg") { upsert(d); S.loaded = true; onMessages(); }
+    else if (type === "signal") { onSignal(d); }
     else if (type === "del") { S.msgs = S.msgs.filter(function (m) { return m.id !== d.id; }); onMessages(); }
   }
   function stopLive() { if (S.live) { S.live.abort(); S.live = null; } }
@@ -381,9 +436,11 @@
   }
 
   function logout(forced) {
+    if (S.call) endCall("", true);
+    pushOffFor(S.token);
     if (!forced && S.token) api("POST", "/api/logout").catch(function () {});
     stopLive();
-    S.token = null; ls("parley.token", ""); S.keys = null; S.keyState = "ok"; S.plain = {}; S.pins = {}; S.notice = ""; Object.keys(S.blobs).forEach(function (k) { if (S.blobs[k] && S.blobs[k] !== "failed") URL.revokeObjectURL(S.blobs[k]); }); S.blobs = {}; S.picBusy = {}; S.pending = null; S.attachErr = ""; S.phase = "login"; S.msgs = []; S.main = null; S.armed = null; S.uid = null; S.me = null; S.prefs = { blocked: [] }; S.profiles = {}; S.seen = {}; S.filter = "";
+    S.token = null; ls("parley.token", ""); S.keys = null; S.keyState = "ok"; S.plain = {}; S.pins = {}; S.notice = ""; Object.keys(S.blobs).forEach(function (k) { if (S.blobs[k] && S.blobs[k] !== "failed") URL.revokeObjectURL(S.blobs[k]); }); S.blobs = {}; S.picBusy = {}; S.pending = null; S.attachErr = ""; S.phase = "login"; S.seenCalls = {}; clearTimeout(S.hideTimer); S.msgs = []; S.main = null; S.armed = null; S.uid = null; S.me = null; S.prefs = { blocked: [] }; S.profiles = {}; S.seen = {}; S.filter = "";
     renderAuth("login", forced ? "Please log in again." : "");
   }
 
@@ -442,6 +499,7 @@
     if (S.tab === "chats") {
       h += '<header class="bar gut"><h1>Chats</h1><button class="iconbtn" data-act="new" aria-label="New chat">' + ICON.plus + '</button></header>';
       if (S.notice) h += '<div class="note" style="margin:10px var(--gr) 0 var(--gl)"><p>' + esc(S.notice) + '</p><button class="btn alt sm" data-act="dismissnotice" type="button">Got it</button></div>';
+      if (S.me && !S.me.hasRecovery) h += '<div class="note" style="margin:10px var(--gr) 0 var(--gl)"><b>Set up a recovery code</b><p>Without one, a forgotten password can\'t be reset.</p><button class="btn sm" data-act="sub" data-k="account" type="button">Create it now</button></div>';
       if (S.keyState !== "ok") h += '<div class="note" style="margin:10px var(--gr) 0 var(--gl)"><b>Encryption is off on this device</b><p>Log out and log in again to set it up. You can\'t send messages until then.</p></div>';
       h += '<div class="search"><input type="text" id="flt" placeholder="Search your chats" aria-label="Search your chats" value="' + esc(S.filter) + '" autocomplete="off"></div>';
       var q = S.filter.trim().toLowerCase();
@@ -470,6 +528,8 @@
       h += '<div class="menu">' +
         mi("profile", "Profile", "Name, bio and avatar color") +
         mi("privacy", "Privacy", "Who can find you and what others see") +
+        mi("account", "Password and recovery", S.me && S.me.hasRecovery ? "Change password, recovery code" : "Set up a recovery code") +
+        mi("notify", "Notifications", "Alerts for messages and calls") +
         mi("blocked", "Blocked users", S.prefs.blocked.length ? S.prefs.blocked.length + " blocked" : "No one blocked") +
         mi("security", "Security and storage", "How messages are stored today") +
         '<button class="mi danger" data-act="logout"><span class="t">Log out</span></button></div></div>';
@@ -502,6 +562,8 @@
     if (m.kind === "blocked") return renderBlocked();
     if (m.kind === "security") return renderSecurity();
     if (m.kind === "safety") return renderSafety();
+    if (m.kind === "account") return renderAccount();
+    if (m.kind === "notify") return renderNotify();
   }
 
   function renderConv() {
@@ -519,7 +581,7 @@
     else if (p.showLastSeen !== false && p.lastSeen) sub = "Last seen " + (Date.now() - p.lastSeen < 300000 ? "just now" : fmtDay(p.lastSeen).toLowerCase() + " at " + fmtTime(p.lastSeen));
     else sub = "@" + (p.username || "");
     hd.innerHTML = backBtn() + av(p, 40) + '<div class="who"><b>' + esc(self ? "Saved messages" : nameOf(p)) + '</b><small' + (bad ? ' style="color:var(--danger)"' : '') + '>' + esc(sub) + '</small></div>' +
-      (self ? '' : '<button class="iconbtn" data-act="safety" aria-label="Security code">' + ICON.lock + '</button><button class="btn alt sm" data-act="toggleblock">' + (isBlocked(u) ? "Unblock" : "Block") + '</button>');
+      (self ? '' : '<button class="iconbtn" data-act="call" data-v="0" aria-label="Voice call">' + ICON.phone + '</button><button class="iconbtn" data-act="call" data-v="1" aria-label="Video call">' + ICON.video + '</button><button class="iconbtn" data-act="safety" aria-label="Contact info and security code">' + ICON.lock + '</button>');
     var al = $("alert");
     if (al) al.innerHTML = bad ? '<div class="alertbar"><span>' + esc(nameOf(p)) + '\'s security code changed. Their new messages stay hidden until you review it.</span><button class="btn sm" data-act="safety" type="button">Review</button></div>' : "";
   }
@@ -687,16 +749,17 @@
   function renderSafety() {
     var u = S.main.uid, p = S.profiles[u] || {}, changed = keyChanged(u), pin = S.pins[u] || {};
     var theirs = p.pubkey, mine = S.keys ? S.keys.pub : null;
-    $("mp").innerHTML = subHead("Security code") + '<div class="scroll"><div class="form"><div class="empty" style="padding:8px 0">Working out the code</div></div></div>';
-    if (!theirs || !mine) { $("mp").innerHTML = subHead("Security code") + '<div class="scroll"><div class="form"><p class="hint">A security code needs both people to have encryption turned on.</p></div></div>'; return; }
+    $("mp").innerHTML = subHead("Contact info") + '<div class="scroll"><div class="form"><div class="empty" style="padding:8px 0">Working out the code</div></div></div>';
+    if (!theirs || !mine) { $("mp").innerHTML = subHead("Contact info") + '<div class="scroll"><div class="form"><p class="hint">A security code needs both people to have encryption turned on.</p><button class="btn danger" data-act="toggleblock" type="button">' + (isBlocked(u) ? "Unblock" : "Block") + '</button></div></div>'; return; }
     safetyCode(mine, theirs).then(function (code) {
       if (!S.main || S.main.kind !== "safety") return;
-      $("mp").innerHTML = subHead("Security code") + '<div class="scroll"><div class="form">' +
+      $("mp").innerHTML = subHead("Contact info") + '<div class="scroll"><div class="form">' +
         '<div class="who" style="display:flex;align-items:center;gap:12px">' + av(p, 44) + '<div class="who"><b>' + esc(nameOf(p)) + '</b><small>@' + esc(p.username || "") + '</small></div></div>' +
         (changed ? '<div class="note" style="border-left-color:var(--danger)"><b>This code is new</b><p>' + esc(nameOf(p)) + ' now uses a different encryption key. This happens when they log in on a new phone or reinstall. It can also happen if someone is interfering. Compare the code below with them in person or on a call before accepting.</p><button class="btn" data-act="acceptkey" type="button">Accept new code</button></div>' : '') +
         '<div class="code" aria-label="Security code">' + esc(code) + '</div>' +
         '<p class="hint">Ask ' + esc(nameOf(p)) + ' to open this same screen on their phone. If the numbers are identical, nobody has swapped your keys. Compare them in person or on a call, not by message.</p>' +
         (changed ? '' : '<div class="row-t"><div class="t">Verified<small>Only a note for you on this phone.</small></div><button class="switch" role="switch" data-act="verify" aria-checked="' + (!!pin.verified) + '" aria-label="Mark as verified"></button></div>') +
+        '<button class="btn danger" data-act="toggleblock" type="button" style="margin-top:12px">' + (isBlocked(u) ? "Unblock " : "Block ") + esc(nameOf(p)) + '</button>' +
         '</div></div>';
     });
   }
@@ -713,6 +776,297 @@
       '<div class="note"><b>Also true</b><p>Passwords are stored as salted hashes on the server. Block, last seen and read receipts are enforced by the server. Use HTTPS when you open the app.</p></div></div></div>';
   }
 
+  /* ---------- small helpers ---------- */
+  function toast(msg) {
+    var t = document.createElement("div"); t.className = "toast"; t.setAttribute("role", "status"); t.textContent = msg;
+    document.body.appendChild(t); setTimeout(function () { t.remove(); }, 4200);
+  }
+  function copyText(text, btn) {
+    function done(ok) { if (btn) { var o = btn.textContent; btn.textContent = ok ? "Copied" : "Select and copy it"; setTimeout(function () { if (btn.isConnected) btn.textContent = o; }, 2000); } }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+    else done(false);
+  }
+
+  /* ---------- password and recovery ---------- */
+  function renderAccount() {
+    var me = S.me;
+    $("mp").innerHTML = subHead("Password and recovery") + '<div class="scroll"><div class="form">' +
+      '<h3>Change password</h3><form id="cpf" style="display:grid;gap:12px" novalidate>' +
+      '<label class="lab">Current password' + pwField("cp0", "Current password", "current-password") + '</label>' +
+      '<label class="lab">New password' + pwField("cp1", "At least 8 characters", "new-password") + '</label>' +
+      '<label class="lab">Confirm new password' + pwField("cp2", "Type it again", "new-password") + '</label>' +
+      '<div class="hint" id="cpm" role="status"></div><button class="btn" type="submit">Change password</button></form>' +
+      '<h3 style="margin-top:14px">Recovery code</h3>' +
+      '<p class="hint">' + (me.hasRecovery ? "You have a recovery code. It lets you set a new password if you forget this one. Making a new code cancels the old one." : "You don\'t have a recovery code yet. Without one, a forgotten password can\'t be reset.") + '</p>' +
+      '<form id="rcf" style="display:grid;gap:12px" novalidate><label class="lab">Your password' + pwField("rcp", "Password", "current-password") + '</label>' +
+      '<div class="hint" id="rcm" role="status"></div><button class="btn alt" type="submit">' + (me.hasRecovery ? "Make a new recovery code" : "Create a recovery code") + '</button></form>' +
+      '<div id="rcshow"></div></div></div>';
+    $("cpf").addEventListener("submit", function (e) {
+      e.preventDefault(); var m = $("cpm"), c = $("cp0").value, n = $("cp1").value, n2 = $("cp2").value; m.className = "hint";
+      if (!c) { m.className = "hint err"; m.textContent = "Enter your current password."; return; }
+      if (n.length < 8) { m.className = "hint err"; m.textContent = "Use a new password of at least 8 characters."; return; }
+      if (n !== n2) { m.className = "hint err"; m.textContent = "The two new passwords do not match."; return; }
+      api("POST", "/api/password", { current: c, password: n }).then(function () {
+        $("cp0").value = $("cp1").value = $("cp2").value = ""; m.textContent = "Password changed. Your other phones were logged out.";
+      }).catch(function (er) { m.className = "hint err"; m.textContent = (er && er.msg) || "Could not change the password."; });
+    });
+    $("rcf").addEventListener("submit", function (e) {
+      e.preventDefault(); var m = $("rcm"), p = $("rcp").value; m.className = "hint";
+      if (!p) { m.className = "hint err"; m.textContent = "Enter your password."; return; }
+      api("POST", "/api/recovery", { password: p }).then(function (r) {
+        S.me = r.me; $("rcp").value = ""; m.textContent = "";
+        $("rcshow").innerHTML = '<div class="note"><b>Your new recovery code</b><p>It is shown once. Save it somewhere safe. Any older code no longer works.</p>' + recoveryHtml(r.recovery) + '</div>';
+        renderList();
+      }).catch(function (er) { m.className = "hint err"; m.textContent = (er && er.msg) || "Could not make a recovery code."; });
+    });
+  }
+
+  /* ---------- notifications (web push; the alert never contains message text) ---------- */
+  var PUSH_OK = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  function swReady() { return Promise.race([navigator.serviceWorker.ready, new Promise(function (_, rej) { setTimeout(function () { rej(new Error("sw")); }, 4000); })]); }
+  function b64uToU8(t) { t = t.replace(/-/g, "+").replace(/_/g, "/"); while (t.length % 4) t += "="; return fromB64(t); }
+  function sameBytes(a, b) { if (!a || a.byteLength !== b.byteLength) return false; var x = new Uint8Array(a); for (var i = 0; i < b.length; i++) if (x[i] !== b[i]) return false; return true; }
+  function pushSubscribe() {
+    return Promise.all([swReady(), api("GET", "/api/push/key")]).then(function (r) {
+      var reg = r[0], key = b64uToU8(r[1].key);
+      return reg.pushManager.getSubscription().then(function (sub) {
+        if (sub && sameBytes(sub.options && sub.options.applicationServerKey, key)) return sub;
+        return (sub ? sub.unsubscribe() : Promise.resolve()).then(function () { return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }); });
+      });
+    }).then(function (sub) { return api("POST", "/api/push/subscribe", sub.toJSON()); }).then(function () { ls("parley.push." + S.uid, "1"); });
+  }
+  function pushEnable() {
+    if (!PUSH_OK) return Promise.reject({ msg: "This browser doesn't support notifications." });
+    return Notification.requestPermission().then(function (perm) {
+      if (perm !== "granted") throw { msg: perm === "denied" ? "Notifications are blocked. Allow them in your browser's site settings, then try again." : "Permission was not given." };
+      return pushSubscribe();
+    });
+  }
+  function pushOffFor(token) {
+    if (!PUSH_OK || !token || !S.uid) return;
+    var uid = S.uid; ls("parley.push." + uid, "0");
+    swReady().then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (sub) {
+      if (!sub) return;
+      fetch("/api/push/unsubscribe", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(function () {});
+      return sub.unsubscribe();
+    }).catch(function () {});
+  }
+  function syncPush() { if (PUSH_OK && ls("parley.push." + S.uid) === "1" && Notification.permission === "granted") pushSubscribe().catch(function () {}); }
+  function pushState() {
+    if (!PUSH_OK) return Promise.resolve({ supported: false });
+    var perm = Notification.permission;
+    return swReady().then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (sub) { return { supported: true, perm: perm, on: !!sub && perm === "granted" && ls("parley.push." + S.uid) === "1" }; }, function () { return { supported: true, perm: perm, on: false, noSw: true }; });
+  }
+  function renderNotify() {
+    $("mp").innerHTML = subHead("Notifications") + '<div class="scroll"><div class="form"><p class="hint">Checking…</p></div></div>';
+    pushState().then(function (st) {
+      if (!S.main || S.main.kind !== "notify") return;
+      var body;
+      if (!st.supported) body = '<div class="note"><b>Not available here</b><p>This browser can\'t show notifications for Parley. On Android, open Parley in Chrome and use "Install app".</p></div>';
+      else if (st.noSw) body = '<div class="note"><b>Not ready</b><p>Notifications need the installed or secure (https) version of Parley. Reload the page and try again.</p></div>';
+      else {
+        body = '<div class="row-t"><div class="t">Message and call alerts<small>' + (st.perm === "denied" ? "Blocked in your browser settings" : st.on ? "On for this phone" : "Off") + '</small></div><button class="switch" role="switch" data-act="pushon" aria-checked="' + st.on + '" aria-label="Message and call alerts"' + (st.perm === "denied" ? " disabled" : "") + '></button></div>' +
+          (st.perm === "denied" ? '<div class="note" style="border-left-color:var(--danger)"><p>Notifications are blocked for this site. Open your browser\'s site settings for Parley, allow notifications, then come back here.</p></div>' : '') +
+          (st.on ? '<button class="btn alt" data-act="pushtest" type="button">Send a test notification</button><div class="hint" id="ptm" role="status"></div>' : '');
+      }
+      $("mp").innerHTML = subHead("Notifications") + '<div class="scroll"><div class="form" style="gap:12px">' + body +
+        '<div class="note"><b>What to expect</b><p>Alerts appear when Parley is closed or in the background. They only say "New message" or "Incoming call", never the message itself or who sent it, because the notification service (such as Google\'s) can see what it delivers.</p>' +
+        '<p>Phones may delay alerts when the battery saver is on. Turn alerts on again after logging in on a new phone. Switching them off here only affects this phone.</p></div></div></div>';
+    });
+  }
+  function pushToggle(btn) {
+    var on = btn.getAttribute("aria-checked") === "true"; btn.disabled = true;
+    var job = on ? swReady().then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (sub) {
+      if (!sub) return; return api("POST", "/api/push/unsubscribe", { endpoint: sub.endpoint }).catch(function () {}).then(function () { return sub.unsubscribe(); });
+    }).then(function () { ls("parley.push." + S.uid, "0"); }) : pushEnable();
+    job.then(renderNotify, function (e) { toast((e && e.msg) || "Couldn't change notifications."); renderNotify(); });
+  }
+  function pushTest(btn) {
+    btn.disabled = true; var m = $("ptm");
+    api("POST", "/api/push/test", {}).then(function (r) {
+      if (m) m.textContent = r.devices ? "Sent. Switch to another app or lock your screen to see it." : "No device is registered. Switch alerts off and on again.";
+    }, function (e) { if (m) m.textContent = (e && e.msg) || "Could not send."; }).then(function () { setTimeout(function () { btn.disabled = false; }, 3000); });
+  }
+
+  /* ---------- calls (WebRTC). Audio and video go phone to phone; the setup messages are encrypted like chat messages ---------- */
+  var CALL_RING_MS = 45000;
+  var tone = { ctx: null, timer: null, vib: null };
+  function startTone(kind) {
+    stopTone();
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        tone.ctx = tone.ctx || new AC(); var ctx = tone.ctx; if (ctx.state === "suspended") ctx.resume();
+        var beep = function (f, at, d) {
+          var o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + at; o.type = "sine"; o.frequency.value = f; o.connect(g); g.connect(ctx.destination);
+          g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(kind === "in" ? 0.25 : 0.1, t + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t + d); o.start(t); o.stop(t + d + 0.05);
+        };
+        var pat = function () { if (kind === "in") { beep(880, 0, 0.3); beep(660, 0.4, 0.3); beep(880, 0.8, 0.3); } else beep(440, 0, 0.8); };
+        pat(); tone.timer = setInterval(pat, kind === "in" ? 2600 : 3200);
+      }
+    } catch (e) {}
+    if (kind === "in" && navigator.vibrate) { navigator.vibrate([400, 200, 400]); tone.vib = setInterval(function () { navigator.vibrate([400, 200, 400]); }, 2600); }
+  }
+  function stopTone() { clearInterval(tone.timer); clearInterval(tone.vib); tone.timer = tone.vib = null; try { if (navigator.vibrate) navigator.vibrate(0); } catch (e) {} }
+
+  function newCall(peer, video, role) {
+    var b = crypto.getRandomValues(new Uint8Array(16)), cid = ""; for (var i = 0; i < b.length; i++) cid += b[i].toString(16).padStart(2, "0");
+    return { cid: cid, peer: peer, video: !!video, role: role, state: "starting", q: Promise.resolve(), iceBuf: [], pc: null, local: null, remote: null };
+  }
+  function callSend(c, kind, obj) {
+    var text = JSON.stringify(obj || { t: kind });
+    c.q = c.q.then(function () {
+      return fetchProfile(c.peer).then(function (p) {
+        if (!p || !p.pubkey || !S.keys) throw new Error("nokey");
+        function post(pub) { return encryptMsg(text, c.peer, pub).then(function (env) { return api("POST", "/api/signal", { to: c.peer, kind: kind, cid: c.cid, enc: env }); }); }
+        return post(p.pubkey).catch(function (e) {
+          if (e && e.code === "key_mismatch") return fetchProfile(c.peer, true).then(function (p2) { return post(p2.pubkey); });
+          throw e;
+        });
+      });
+    }).catch(function () {});
+    return c.q;
+  }
+  function getMedia(video) {
+    return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: video ? { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } } : false }).catch(function (e) {
+      throw { msg: e && (e.name === "NotAllowedError" || e.name === "SecurityError") ? "Allow microphone" + (video ? " and camera" : "") + " access to make calls." : "Couldn't use the microphone" + (video ? " or camera" : "") + "." };
+    });
+  }
+  function makePc(c, iceServers) {
+    var pc = new RTCPeerConnection({ iceServers: iceServers, bundlePolicy: "max-bundle" }); c.pc = pc;
+    c.local.getTracks().forEach(function (t) { pc.addTrack(t, c.local); });
+    pc.onicecandidate = function (e) { if (e.candidate) callSend(c, "ice", { c: e.candidate.toJSON() }); };
+    pc.ontrack = function (e) { c.remote = e.streams[0] || c.remote; attachRemote(c); };
+    pc.onconnectionstatechange = function () {
+      if (S.call !== c) return; var st = pc.connectionState;
+      if (st === "connected") { clearTimeout(c.dropT); if (c.state !== "active") { c.state = "active"; c.t0 = Date.now(); stopTone(); c.tick = setInterval(updateCallUI, 1000); updateCallUI(); } }
+      else if (st === "disconnected") { clearTimeout(c.dropT); c.dropT = setTimeout(function () { if (S.call === c && pc.connectionState !== "connected") endCall("Connection lost", true); }, 8000); }
+      else if (st === "failed") endCall("The call couldn't connect. Your network may block direct calls.", true);
+    };
+    return pc;
+  }
+  function attachRemote(c) {
+    if (S.call !== c || !c.remote) return;
+    var v = $("rv"), a = $("ra");
+    if (c.video) { if (v && v.srcObject !== c.remote) { v.srcObject = c.remote; v.play().catch(function () {}); } }
+    else if (a && a.srcObject !== c.remote) { a.srcObject = c.remote; a.play().catch(function () {}); }
+    updateCallUI();
+  }
+  function startCall(video) {
+    var peer = S.main && S.main.uid; if (!peer || peer === S.uid) return;
+    if (S.call) return toast("You're already in a call.");
+    if (S.keyState !== "ok" || !S.keys) return toast("Encryption isn't set up on this device. Log out and log in again.");
+    if (isBlocked(peer)) return toast("Unblock this person to call them.");
+    if (!navigator.mediaDevices || !window.RTCPeerConnection) return toast("Calls aren't supported in this browser.");
+    var c = newCall(peer, video, "out"); S.call = c; showCallUI();
+    fetchProfile(peer, true).then(function (p) {
+      if (!p || !p.pubkey) throw { msg: "This person hasn't turned on encryption yet." };
+      if (pinCheck(peer, p.pubkey) !== "ok") throw { msg: "Their security code changed. Review it first." };
+      return Promise.all([api("GET", "/api/ice"), getMedia(video)]);
+    }).then(function (r) {
+      if (S.call !== c) { r[1].getTracks().forEach(function (t) { t.stop(); }); return; }
+      c.local = r[1]; var pc = makePc(c, r[0].iceServers); showLocal(c);
+      return pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).then(function () {
+        if (S.call !== c) return;
+        c.state = "calling"; updateCallUI(); startTone("out");
+        callSend(c, "offer", { sdp: pc.localDescription.sdp, video: video });
+        c.ringT = setTimeout(function () { if (S.call === c && c.state === "calling") endCall("No answer", true); }, CALL_RING_MS);
+      });
+    }).catch(function (e) { if (S.call === c) endCall((e && e.msg) || "Couldn't start the call.", false); });
+  }
+  function onSignal(sig) {
+    if (S.phase !== "app" || !S.keys || !sig || !sig.enc) return;
+    if (sig.kind === "offer" && Date.now() - sig.ts > 60000) return;
+    decryptMsg({ from: sig.from, to: sig.to, enc: sig.enc }).then(function (r) {
+      if (r.err) { if (r.err === "untrusted" && sig.kind === "offer") toast("A call was blocked because that contact's security code changed."); return; }
+      var d; try { d = JSON.parse(r.text); } catch (e) { return; } if (!d || typeof d !== "object") return;
+      handleSignal(sig, d);
+    });
+  }
+  function handleSignal(sig, d) {
+    var c = S.call, kind = sig.kind;
+    if (kind === "offer") {
+      if (S.seenCalls[sig.cid]) return; S.seenCalls[sig.cid] = 1;
+      if (typeof d.sdp !== "string" || d.sdp.length > 60000 || isBlocked(sig.from)) return;
+      if (c) { callSend({ cid: sig.cid, peer: sig.from, q: Promise.resolve() }, "busy"); return; }
+      c = newCall(sig.from, !!d.video, "in"); c.cid = sig.cid; c.offer = d.sdp; c.state = "ringing"; S.call = c;
+      c.ringT = setTimeout(function () { if (S.call === c && c.state === "ringing") endCall("Missed call", false); }, CALL_RING_MS);
+      fetchProfile(sig.from).then(function () { if (S.call === c) { showCallUI(); startTone("in"); } });
+      return;
+    }
+    if (!c || c.cid !== sig.cid || c.peer !== sig.from) return;
+    if (kind === "ice") addIce(c, d.c);
+    else if (kind === "answer" && c.role === "out" && c.pc && typeof d.sdp === "string") {
+      clearTimeout(c.ringT); stopTone(); c.state = "connecting"; updateCallUI();
+      c.pc.setRemoteDescription({ type: "answer", sdp: d.sdp }).then(function () { flushIce(c); }).catch(function () { endCall("The call failed.", true); });
+    }
+    else if (kind === "end") endCall(c.state === "ringing" ? "Missed call" : "Call ended", false);
+    else if (kind === "decline") endCall("Call declined", false);
+    else if (kind === "busy") endCall("They're on another call", false);
+  }
+  function addIce(c, cand) {
+    if (!cand || typeof cand !== "object") return;
+    if (c.pc && c.pc.remoteDescription) c.pc.addIceCandidate(cand).catch(function () {}); else c.iceBuf.push(cand);
+  }
+  function flushIce(c) { c.iceBuf.splice(0).forEach(function (x) { addIce(c, x); }); }
+  function acceptCall() {
+    var c = S.call; if (!c || c.role !== "in" || c.state !== "ringing") return;
+    clearTimeout(c.ringT); stopTone(); c.state = "connecting"; updateCallUI();
+    Promise.all([api("GET", "/api/ice"), getMedia(c.video)]).then(function (r) {
+      if (S.call !== c) { r[1].getTracks().forEach(function (t) { t.stop(); }); return; }
+      c.local = r[1]; var pc = makePc(c, r[0].iceServers); showLocal(c);
+      return pc.setRemoteDescription({ type: "offer", sdp: c.offer }).then(function () { flushIce(c); return pc.createAnswer(); })
+        .then(function (a) { return pc.setLocalDescription(a); }).then(function () { callSend(c, "answer", { sdp: pc.localDescription.sdp }); });
+    }).catch(function (e) { if (S.call === c) endCall((e && e.msg) || "Couldn't answer the call.", true); });
+  }
+  function endCall(reason, notify) {
+    var c = S.call; if (!c) return; S.call = null;
+    if (notify && c.peer && c.state !== "starting") callSend(c, c.role === "in" && c.state === "ringing" ? "decline" : "end");
+    clearTimeout(c.ringT); clearTimeout(c.dropT); clearInterval(c.tick); stopTone();
+    try { if (c.local) c.local.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+    try { if (c.pc) c.pc.close(); } catch (e) {}
+    hideCallUI(); if (reason) toast(reason);
+  }
+
+  /* call screen */
+  function showCallUI() {
+    var c = S.call; if (!c) return; hideCallUI();
+    var p = S.profiles[c.peer] || { username: "…" }, el = document.createElement("div");
+    el.id = "call"; el.className = "callui"; el.setAttribute("role", "dialog"); el.setAttribute("aria-label", "Call");
+    el.innerHTML = '<video id="rv" class="rv" autoplay playsinline></video><audio id="ra" autoplay></audio><video id="lv" class="lv" autoplay playsinline muted></video>' +
+      '<div class="ctop">' + av(p, 96) + '<h2 id="cname"></h2><p id="cstat" role="status"></p></div><div class="cbar" id="cbar"></div>';
+    document.body.appendChild(el); el.querySelector("#cname").textContent = nameOf(p); updateCallUI();
+  }
+  function hideCallUI() { var el = $("call"); if (el) el.remove(); }
+  function showLocal(c) { var lv = $("lv"); if (lv && c.video && c.local) { lv.srcObject = c.local; lv.play().catch(function () {}); } }
+  function fmtDur(ms) { var s = Math.floor(ms / 1000), m = Math.floor(s / 60); return m + ":" + String(s % 60).padStart(2, "0"); }
+  function cbtn(cls, act, icon, label, on) { return '<div class="cl"><button type="button" class="cbtn ' + cls + (on ? " on" : "") + '" data-call="' + act + '" aria-label="' + label + '"' + (on !== undefined ? ' aria-pressed="' + !!on + '"' : "") + '>' + icon + '</button><span>' + label + '</span></div>'; }
+  function updateCallUI() {
+    var c = S.call, el = $("call"); if (!c || !el) return;
+    var kind = c.video ? "video" : "voice", st = $("cstat"), bar = $("cbar");
+    var text = { starting: "Starting…", calling: "Calling…", ringing: "Incoming " + kind + " call", connecting: "Connecting…", active: c.t0 ? fmtDur(Date.now() - c.t0) : "Connected" }[c.state] || "";
+    if (st) st.textContent = text;
+    el.classList.toggle("vid", !!(c.video && c.remote && c.state === "active"));
+    el.classList.toggle("hasvid", !!(c.video && c.local));
+    var key = c.state === "ringing" ? "ring" : "live:" + c.video + ":" + !!c.muted + ":" + !!c.camOff;
+    if (bar && bar.getAttribute("data-k") !== key) {
+      bar.setAttribute("data-k", key);
+      bar.innerHTML = c.state === "ringing"
+        ? cbtn("no", "decline", '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transform:rotate(135deg)"><path d="M22 16.92v3a2 2 0 01-2.18 2 19.8 19.8 0 01-8.63-3.07 19.5 19.5 0 01-6-6 19.8 19.8 0 01-3.07-8.67A2 2 0 014.11 2h3a2 2 0 012 1.72c.13.96.36 1.9.7 2.81a2 2 0 01-.45 2.11L8.09 9.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0122 16.92z"/></svg>', "Decline") + cbtn("yes", "accept", ICON.phone, "Accept")
+        : cbtn("", "mute", ICON.mic, c.muted ? "Unmute" : "Mute", !!c.muted) + (c.video ? cbtn("", "cam", ICON.video, c.camOff ? "Camera on" : "Camera off", !!c.camOff) : "") +
+          cbtn("end", "end", '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transform:rotate(135deg)"><path d="M22 16.92v3a2 2 0 01-2.18 2 19.8 19.8 0 01-8.63-3.07 19.5 19.5 0 01-6-6 19.8 19.8 0 01-3.07-8.67A2 2 0 014.11 2h3a2 2 0 012 1.72c.13.96.36 1.9.7 2.81a2 2 0 01-.45 2.11L8.09 9.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0122 16.92z"/></svg>', "End call");
+    }
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-call]"); if (!b) return;
+    var c = S.call, a = b.getAttribute("data-call"); if (!c) return;
+    if (a === "accept") acceptCall();
+    else if (a === "decline") endCall("", true);
+    else if (a === "end") endCall(c.state === "calling" ? "" : "Call ended", true);
+    else if (a === "mute" && c.local) { c.muted = !c.muted; c.local.getAudioTracks().forEach(function (t) { t.enabled = !c.muted; }); updateCallUI(); }
+    else if (a === "cam" && c.local) { c.camOff = !c.camOff; c.local.getVideoTracks().forEach(function (t) { t.enabled = !c.camOff; }); updateCallUI(); }
+  });
+
   /* ---------- events ---------- */
   function openMain(m) {
     if (!(m.kind === "conv" && S.main && S.main.kind === "conv" && S.main.uid === m.uid) && m.kind !== "safety") { S.pending = null; S.attachErr = ""; }
@@ -724,6 +1078,7 @@
   }
 
   root.addEventListener("change", function (e) {
+    if (e.target && e.target.id === "rsaved") { var rb = $("rcont"); if (rb) rb.disabled = !e.target.checked; return; }
     if (!e.target || e.target.id !== "fi") return;
     var f = e.target.files && e.target.files[0]; e.target.value = ""; if (!f) return;
     if (f.size === 0) { S.pending = null; S.attachErr = "That file is empty."; }
@@ -738,6 +1093,17 @@
     var el = e.target.closest("[data-act]"); if (!el) return;
     var a = el.getAttribute("data-act");
     if (a === "retry") { boot(); return; }
+    if (a === "showpw") { var f = el.closest("form"), inputs = f ? f.querySelectorAll("input[data-pw]") : [], show = inputs.length && inputs[0].type === "password";
+      Array.prototype.forEach.call(inputs, function (i) { i.type = show ? "text" : "password"; });
+      Array.prototype.forEach.call(f.querySelectorAll(".pwt"), function (b) { b.textContent = show ? "Hide" : "Show"; b.setAttribute("aria-label", show ? "Hide password" : "Show password"); }); return; }
+    if (a === "tologin") { S.phase = "login"; renderAuth(); return; }
+    if (a === "toregister") { S.phase = "register"; renderAuth(); return; }
+    if (a === "forgot") { S.phase = "forgot"; renderAuth(); return; }
+    if (a === "copycode") { copyText(el.getAttribute("data-code") || "", el); return; }
+    if (a === "rcontinue") { var pp = S.pend; if (pp) { S.pend = null; startSession(pp.r, pp.fresh); } return; }
+    if (a === "call") { startCall(el.getAttribute("data-v") === "1"); return; }
+    if (a === "pushon") { pushToggle(el); return; }
+    if (a === "pushtest") { pushTest(el); return; }
     if (a === "attach") { var fi = $("fi"); if (fi) fi.click(); return; }
     if (a === "clearattach") { S.pending = null; S.attachErr = ""; renderAttachChip(); return; }
     if (a === "dl") { downloadFile(el.getAttribute("data-id"), el); return; }
@@ -763,6 +1129,7 @@
       if (i >= 0) S.prefs.blocked.splice(i, 1); else S.prefs.blocked.push(u);
       savePrefs(); renderConvHead(); renderComposer(); renderList();
       if (isBlocked(u)) { S.main = null; setView("list"); renderMain(); }
+      else if (S.main && S.main.kind === "safety") renderSafety();
     }
     else if (a === "unblock") {
       var uu = el.getAttribute("data-u"), j = S.prefs.blocked.indexOf(uu); if (j >= 0) S.prefs.blocked.splice(j, 1);
@@ -775,7 +1142,12 @@
       api("PATCH", "/api/me", patch).catch(function () { S.me[k] = !v; el.setAttribute("aria-checked", String(!v)); });
     }
   });
-  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible" && S.phase === "app") loadMessages(); });
+  document.addEventListener("visibilitychange", function () {
+    if (S.phase !== "app") return;
+    clearTimeout(S.hideTimer);
+    if (document.visibilityState === "visible") { if (!S.live) startLive(); loadMessages(); }
+    else S.hideTimer = setTimeout(function () { if (document.hidden && !S.call) stopLive(); }, 8000);
+  });
 
   /* ---------- boot ---------- */
   function boot() {

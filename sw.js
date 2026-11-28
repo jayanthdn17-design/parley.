@@ -1,5 +1,5 @@
 /* Caches the app shell so Parley opens quickly. Messages and accounts are never cached here. */
-var CACHE = "parley-v4";
+var CACHE = "parley-v5";
 var SHELL = ["./", "index.html", "styles.css", "app.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "icon-maskable-512.png"];
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));
@@ -15,4 +15,24 @@ self.addEventListener("fetch", function (e) {
     if (r.ok) { var copy = r.clone(); caches.open(CACHE).then(function (c) { c.put(e.request, copy); }); }
     return r;
   }).catch(function () { return caches.match(e.request); }));
+});
+
+/* Push alerts. The text is always generic; the server never sends message content. */
+self.addEventListener("push", function (e) {
+  var d = {}; try { d = e.data ? e.data.json() : {}; } catch (x) {}
+  var call = d.t === "call", test = d.t === "test";
+  var title = call ? "Incoming call" : test ? "Parley test" : "New message";
+  var body = call ? "Open Parley to answer" : test ? "Notifications are working" : "Open Parley to read it";
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (cs) {
+    var visible = cs.some(function (c) { return c.visibilityState === "visible"; });
+    if (visible && !test) return;
+    return self.registration.showNotification(title, { body: body, tag: call ? "parleycall" : test ? "parleytest" : "parleymsg", renotify: true, icon: "icon-192.png", badge: "icon-192.png", requireInteraction: call, vibrate: call ? [300, 150, 300, 150, 300] : [150], data: { t: d.t || "msg" } });
+  }));
+});
+self.addEventListener("notificationclick", function (e) {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (cs) {
+    for (var i = 0; i < cs.length; i++) { if ("focus" in cs[i]) return cs[i].focus(); }
+    return self.clients.openWindow("./");
+  }));
 });
