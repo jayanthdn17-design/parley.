@@ -21,7 +21,7 @@ var PORT = parseInt(process.env.PORT || "3000", 10);
 var DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
 var DATA_FILE = path.join(DATA_DIR, "parley-data.json");
 var PUBLIC_DIR = __dirname;
-var PUBLIC_FILES = /^\/(index\.html|styles\.css|app\.js|qr\.js|sw\.js|manifest\.webmanifest|icon-192\.png|icon-512\.png|icon-maskable-512\.png)$/;
+var PUBLIC_FILES = /^\/(index\.html|styles\.css|app\.js|qr\.js|assetlinks\.json|sw\.js|manifest\.webmanifest|icon-192\.png|icon-512\.png|icon-maskable-512\.png)$/;
 var SESSION_MS = 30 * 24 * 3600 * 1000;
 var HUES = [12, 38, 160, 190, 220, 265, 300, 340];
 var scrypt = util.promisify(crypto.scrypt);
@@ -617,6 +617,7 @@ var TYPES = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=ut
 function serveStatic(req, res, url) {
   var rel = decodeURIComponent(url.pathname);
   if (rel === "/") rel = "/index.html";
+  if (rel === "/.well-known/assetlinks.json") rel = "/assetlinks.json"; /* lets the Android app hide the address bar */
   if (!PUBLIC_FILES.test(rel)) { res.writeHead(404, { "Content-Type": "text/plain" }); return res.end("Not found"); }
   var full = path.normalize(path.join(PUBLIC_DIR, rel));
   if (full.indexOf(PUBLIC_DIR + path.sep) !== 0) { res.writeHead(403); return res.end("Forbidden"); }
