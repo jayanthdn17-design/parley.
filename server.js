@@ -179,7 +179,7 @@ function ownView(u) {
 function publicView(u) {
   var show = u.showLastSeen !== false;
   var o = { uid: u.uid, username: u.username, displayName: u.displayName, bio: u.bio, hue: u.hue, showLastSeen: show, pubkey: u.pubkey || null };
-  if (show) o.lastSeen = u.lastSeen;
+  if (show) { o.lastSeen = u.lastSeen; o.online = !!streams[u.uid]; }
   return o;
 }
 function touch(u) {
@@ -188,6 +188,27 @@ function touch(u) {
 
 /* ---------- live events (SSE) ---------- */
 var streams = {}; /* uid -> Set of res */
+/* people who have chatted with this user and haven't blocked each other */
+function contactsOf(uid) {
+  var out = {}, me = db.users[uid]; if (!me) return [];
+  Object.keys(db.messages).forEach(function (k) {
+    var mm = db.messages[k]; if (mm.participants.indexOf(uid) < 0) return;
+    mm.participants.forEach(function (o) {
+      if (o === uid || out[o]) return; var ou = db.users[o]; if (!ou) return;
+      if ((me.blocked || []).indexOf(o) >= 0 || (ou.blocked || []).indexOf(uid) >= 0) return;
+      out[o] = 1;
+    });
+  });
+  return Object.keys(out);
+}
+function announce(uid, online) {
+  var u = db.users[uid]; if (!u) return;
+  if (!online) { u.lastSeen = Date.now(); save(); }
+  if (u.showLastSeen === false) return;
+  var d = { uid: uid, online: online }; if (!online) d.lastSeen = u.lastSeen;
+  contactsOf(uid).forEach(function (o) { emit(o, "presence", d); });
+}
+var offlineTimers = {};
 function emit(uid, type, data) {
   var set = streams[uid]; if (!set) return;
   var line = "event: " + type + "\ndata: " + JSON.stringify(data) + "\n\n";
@@ -261,7 +282,8 @@ function sendPush(uid, payload, urgent) {
   });
 }
 
-var regs = {};
+var regs = {}, typingAt = {};
+setInterval(function () { var t = Date.now(); Object.keys(typingAt).forEach(function (k) { if (t - typingAt[k] > 10000) delete typingAt[k]; }); }, 60000).unref();
 setInterval(function () { var t = Date.now(); Object.keys(regs).forEach(function (k) { if (t - regs[k].t > 3600000) delete regs[k]; }); }, 600000).unref();
 function visibleTo(mm, uid) { return mm.participants.indexOf(uid) >= 0 && (mm.hide || []).indexOf(uid) < 0; }
 
@@ -554,15 +576,35 @@ async function api(req, res, url) {
     return send(res, 200, { ok: true, updated: n });
   }
 
+  if (p === "/api/typing" && m === "POST") {
+    var bt = await readJson(req, res, 2000); if (!bt) return;
+    var tto = String(bt.to || ""), tu = db.users[tto];
+    if (!tu || tto === me.uid) return send(res, 200, { ok: true });
+    var tk = me.uid + ">" + tto, nowT = Date.now(); typingAt = typingAt || {};
+    if (nowT - (typingAt[tk] || 0) < 1500) return send(res, 200, { ok: true });
+    typingAt[tk] = nowT;
+    if ((tu.blocked || []).indexOf(me.uid) < 0 && (me.blocked || []).indexOf(tto) < 0) emit(tto, "typing", { from: me.uid });
+    return send(res, 200, { ok: true });
+  }
+
   if (p === "/api/events" && m === "GET") {
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "Connection": "keep-alive", "X-Accel-Buffering": "no" });
     res.write("retry: 3000\n\n");
-    var set = streams[me.uid] || (streams[me.uid] = new Set());
+    var set = streams[me.uid] || (streams[me.uid] = new Set()), wasOff = !set.size;
+    clearTimeout(offlineTimers[me.uid]); delete offlineTimers[me.uid];
     set.add(res);
+    if (wasOff) { me.lastSeen = Date.now(); announce(me.uid, true); }
     var pcall = pendingCalls[me.uid];
     if (pcall && Date.now() - pcall.ts < 45000) pcall.list.forEach(function (sg) { res.write("event: signal\ndata: " + JSON.stringify(sg) + "\n\n"); });
     else if (pcall) delete pendingCalls[me.uid];
-    req.on("close", function () { set.delete(res); if (!set.size) delete streams[me.uid]; });
+    req.on("close", function () {
+      set.delete(res);
+      if (!set.size) {
+        delete streams[me.uid]; var uid0 = me.uid;
+        /* wait a few seconds: phones reconnect quickly when the network blips */
+        offlineTimers[uid0] = setTimeout(function () { delete offlineTimers[uid0]; if (!streams[uid0]) announce(uid0, false); }, 4000);
+      }
+    });
     return;
   }
 

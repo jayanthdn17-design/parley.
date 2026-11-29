@@ -18,7 +18,7 @@
   var S = {
     phase: "boot", token: null, live: null, uid: null, me: null, prefs: { blocked: [] },
     tab: "chats", main: null, msgs: [], loaded: false, profiles: {}, filter: "",
-    seen: {}, armed: null, receiptsTried: {}, authTab: "login", keys: null, keyState: "ok", pins: {}, plain: {}, deciding: {}, notice: "", pending: null, attachErr: "", call: null, seenCalls: {}, hideTimer: null, pend: null, blobs: {}, picBusy: {}, picQ: Promise.resolve(), sending: false
+    seen: {}, armed: null, receiptsTried: {}, authTab: "login", keys: null, keyState: "ok", pins: {}, plain: {}, deciding: {}, notice: "", pending: null, attachErr: "", call: null, typing: {}, lastTypeSent: 0, seenCalls: {}, hideTimer: null, pend: null, blobs: {}, picBusy: {}, picQ: Promise.resolve(), sending: false
   };
 
   function ss(k, v) { try { if (v === undefined) return sessionStorage.getItem(k); if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) {} return null; }
@@ -326,7 +326,14 @@
   function loadMessages() {
     return api("GET", "/api/messages").then(function (r) { S.msgs = r.messages; S.loaded = true; onMessages(); }).catch(function () { S.loaded = true; });
   }
+  function clearTyping(u) { if (S.typing[u]) { clearTimeout(S.typing[u]); delete S.typing[u]; } }
+  function gotTyping(u) {
+    if (!u || isBlocked(u)) return; clearTimeout(S.typing[u]);
+    S.typing[u] = setTimeout(function () { delete S.typing[u]; renderList(); if (S.main && S.main.kind === "conv" && S.main.uid === u) renderConvHead(); }, 4500);
+    renderList(); if (S.main && S.main.kind === "conv" && S.main.uid === u) renderConvHead();
+  }
   function upsert(m) {
+    if (m && m.from && m.from !== S.uid && S.typing[m.from]) clearTyping(m.from);
     var i = -1; for (var k = 0; k < S.msgs.length; k++) if (S.msgs[k].id === m.id) { i = k; break; }
     if (i >= 0) S.msgs[i] = m; else { S.msgs.push(m); S.msgs.sort(function (a, b) { return a.ts - b.ts; }); }
   }
@@ -337,6 +344,10 @@
     var d; try { d = JSON.parse(data); } catch (e) { return; }
     if (type === "msg") { upsert(d); S.loaded = true; onMessages(); }
     else if (type === "signal") { onSignal(d); }
+    else if (type === "presence") {
+      var pp = S.profiles[d.uid]; if (pp) { pp.online = !!d.online; if (d.lastSeen) pp.lastSeen = d.lastSeen; if (!d.online) clearTyping(d.uid); renderList(); if (S.main && S.main.kind === "conv" && S.main.uid === d.uid) renderConvHead(); }
+    }
+    else if (type === "typing") { gotTyping(d.from); }
     else if (type === "del") { S.msgs = S.msgs.filter(function (m) { return m.id !== d.id; }); onMessages(); }
   }
   function stopLive() { if (S.live) { S.live.abort(); S.live = null; } }
@@ -451,8 +462,8 @@
         var p = S.profiles[c.uid] || { username: "…" }, self = c.uid === S.uid;
         var prev = (c.last.from === S.uid ? "You: " : "") + previewOf(c.last);
         h += '<button class="chat" data-act="open" data-u="' + esc(c.uid) + '" aria-current="' + (S.main && S.main.kind === "conv" && S.main.uid === c.uid) + '">' + av(p, 48) +
-          '<div class="mid"><div class="top"><b>' + esc(self ? "Saved messages" : nameOf(p)) + '</b><time>' + esc(fmtShort(c.last.ts)) + '</time></div>' +
-          '<div class="bot"><span class="prev">' + esc(prev) + '</span>' + (c.unread ? '<span class="badge">' + c.unread + '</span>' : '') + '</div></div></button>';
+          '<div class="mid"><div class="top"><b>' + esc(self ? "Saved messages" : nameOf(p)) + '</b>' + (!self && p.online && p.showLastSeen !== false ? '<span class="on" title="Online"></span>' : '') + '<time>' + esc(fmtShort(c.last.ts)) + '</time></div>' +
+          '<div class="bot"><span class="prev"' + (S.typing[c.uid] ? ' style="color:var(--accent)"' : '') + '>' + esc(S.typing[c.uid] ? "typing…" : prev) + '</span>' + (c.unread ? '<span class="badge">' + c.unread + '</span>' : '') + '</div></div></button>';
       });
       h += '</div>';
     } else {
@@ -512,9 +523,11 @@
     if (self) sub = "Notes to yourself";
     else if (keyChanged(u)) { sub = "Code changed"; bad = true; }
     else if (isBlocked(u)) sub = "Blocked";
+    else if (S.typing[u]) { sub = "typing…"; }
+    else if (p.showLastSeen !== false && p.online) sub = "Online";
     else if (p.showLastSeen !== false && p.lastSeen) sub = "Last seen " + (Date.now() - p.lastSeen < 300000 ? "just now" : fmtDay(p.lastSeen).toLowerCase() + " at " + fmtTime(p.lastSeen));
     else sub = fmtId(p.username || "");
-    hd.innerHTML = backBtn() + av(p, 40) + '<div class="who"><b>' + esc(self ? "Saved messages" : nameOf(p)) + '</b><small' + (bad ? ' style="color:var(--danger)"' : '') + '>' + esc(sub) + '</small></div>' +
+    hd.innerHTML = backBtn() + av(p, 40) + '<div class="who"><b>' + esc(self ? "Saved messages" : nameOf(p)) + '</b><small' + (bad ? ' style="color:var(--danger)"' : (sub === "typing…" || sub === "Online") ? ' style="color:var(--accent)"' : '') + '>' + esc(sub) + '</small></div>' +
       (self ? '' : '<button class="iconbtn" data-act="call" data-v="0" aria-label="Voice call">' + ICON.phone + '</button><button class="iconbtn" data-act="call" data-v="1" aria-label="Video call">' + ICON.video + '</button><button class="iconbtn" data-act="safety" aria-label="Contact info and security code">' + ICON.lock + '</button>');
     var al = $("alert");
     if (al) al.innerHTML = bad ? '<div class="alertbar"><span>' + esc(nameOf(p)) + '\'s security code changed. Their new messages stay hidden until you review it.</span><button class="btn sm" data-act="safety" type="button">Review</button></div>' : "";
@@ -549,10 +562,10 @@
       var d = new Date(m.ts).toDateString();
       if (d !== day) { h += '<div class="day">' + esc(fmtDay(m.ts)) + '</div>'; day = d; }
       var mine = m.from === S.uid, status = "";
-      if (mine && i === lastMine && u !== S.uid) status = m.readAt ? "Seen" : "Sent";
+      if (mine && i === lastMine && u !== S.uid) status = m.pending ? "Sending…" : m.readAt ? "Seen" : "Sent";
       h += '<div class="m' + (mine ? ' mine' : '') + '"><div class="bub">' + bubbleInner(m) + '</div><div class="mt"><span>' + esc(fmtTime(m.ts)) + '</span>' + (S.plain[m.id] && S.plain[m.id].legacy ? '<span>Not encrypted</span>' : '') +
         (status ? '<span>' + status + '</span>' : '') +
-        (S.armed === m.id ? '<button type="button" data-act="delme" data-id="' + esc(m.id) + '" class="armed">Delete for me</button>' + (mine ? '<button type="button" data-act="delall" data-id="' + esc(m.id) + '" class="armed">Delete for everyone</button>' : '') + '<button type="button" data-act="delcancel">Cancel</button>' : '<button type="button" data-act="del" data-id="' + esc(m.id) + '">Delete</button>') +
+        (S.armed === m.id ? '<button type="button" data-act="delme" data-id="' + esc(m.id) + '" class="armed">Delete for me</button>' + (mine ? '<button type="button" data-act="delall" data-id="' + esc(m.id) + '" class="armed">Delete for everyone</button>' : '') + '<button type="button" data-act="delcancel">Cancel</button>' : (m.pending ? '' : '<button type="button" data-act="del" data-id="' + esc(m.id) + '">Delete</button>')) +
         '</div></div>';
     });
     box.innerHTML = h;
@@ -584,26 +597,33 @@
     var ta = $("mi"); if (ta && !ta.value) ta.value = text;
     var h = $("chead"); if (h) { var s = h.querySelector("small"); if (s) { s.textContent = (e && e.msg) || "Message not sent. Try again."; s.style.color = "var(--danger)"; } }
   }
-  function trySend(text, o, attempt, ctx) {
+  function trySend(text, o, attempt, ctx, tmp) {
     var restore = ctx ? ctx.cap : text;
+    if (!ctx && !tmp && S.keyState === "ok" && S.keys) {
+      /* show the message at once; it is replaced by the real one when the server confirms */
+      tmp = { id: "tmp" + Date.now().toString(36), from: S.uid, to: o, participants: o === S.uid ? [S.uid] : [S.uid, o], ts: Date.now(), pending: true };
+      S.plain[tmp.id] = parsePlain(text); S.msgs.push(tmp); renderThread(true); renderList();
+    }
+    function dropTmp() { if (tmp) { S.msgs = S.msgs.filter(function (x) { return x !== tmp; }); delete S.plain[tmp.id]; } }
     function failed(e) {
+      dropTmp(); renderThread(false); renderList();
       if (ctx) { api("DELETE", "/api/files/" + ctx.fid).catch(function () {}); S.pending = ctx.file; }
       showSendError(restore, e); renderAttachChip(); renderConvHead();
     }
     if (S.keyState !== "ok" || !S.keys) return failed({ msg: "Encryption isn't set up on this device." });
-    fetchProfile(o, true).then(function (p) {
+    fetchProfile(o, attempt > 0 || !(S.profiles[o] && S.profiles[o].pubkey)).then(function (p) {
       var pub = o === S.uid ? S.keys.pub : (p && p.pubkey);
       if (!pub) throw { msg: "This person has not turned on encryption yet. They need to open the updated app and log in once." };
       if (o !== S.uid && pinCheck(o, pub) !== "ok") throw { msg: "Security code changed. Review it before sending." };
       return encryptMsg(text, o, pub);
     }).then(function (env) { return api("POST", "/api/messages", { to: o, enc: env }); })
       .then(function (r) {
-        S.plain[r.message.id] = parsePlain(text);
+        dropTmp(); S.plain[r.message.id] = parsePlain(text);
         if (ctx && ctx.file && IMG_TYPES.indexOf(ctx.file.type) >= 0 && ctx.file.size <= MAX_PIC) S.blobs[r.message.id] = URL.createObjectURL(ctx.file);
         upsert(r.message); onMessages(); renderThread(true);
       })
       .catch(function (e) {
-        if (e && e.code === "key_mismatch" && attempt < 1) return trySend(text, o, attempt + 1, ctx);
+        if (e && e.code === "key_mismatch" && attempt < 1) return trySend(text, o, attempt + 1, ctx, tmp);
         failed(e);
       });
   }
@@ -1032,6 +1052,9 @@
     renderAttachChip();
   });
   root.addEventListener("input", function (e) {
+    if (e.target.id === "mi" && e.target.value && S.main && S.main.kind === "conv" && S.main.uid !== S.uid && !isBlocked(S.main.uid) && Date.now() - S.lastTypeSent > 2500) {
+      S.lastTypeSent = Date.now(); api("POST", "/api/typing", { to: S.main.uid }).catch(function () {});
+    }
     if (e.target.id === "flt") { S.filter = e.target.value; renderList(); }
   });
   root.addEventListener("click", function (e) {
@@ -1092,6 +1115,7 @@
   /* ---------- boot ---------- */
   function boot() {
     renderSetup();
+    setTimeout(function () { if (S.phase !== "app") { var p = document.querySelector(".auth-card p"); if (p && /One moment/.test(p.textContent)) p.textContent = "Waking up the server. Free hosting can take up to a minute after a quiet spell. Hang on…"; } }, 3500);
     var t = ls("parley.token");
     if (t) {
       S.token = t;
