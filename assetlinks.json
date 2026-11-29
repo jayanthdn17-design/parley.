@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.onrender.parley_t0yb.twa",
+        "sha256_cert_fingerprints": ["01:AF:E7:EC:CE:FB:B8:16:F2:8F:A9:98:D5:85:AA:30:C5:30:92:CA:CC:4F:A8:98:F8:A0:CE:D3:3F:42:78:66"]
+      }
+    }]
